@@ -8,7 +8,7 @@
 import { BEST_KEY, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createAudio } from './audio.js';
-import { createWorld, EVENT_CHEST, EVENT_COIN, EVENT_ENEMY_FIRE, EVENT_FIRE, EVENT_HIT, EVENT_KEG, EVENT_OVER, EVENT_RESCUE, EVENT_SPLASH, EVENT_SUNK, EVENT_WIN } from './world.js';
+import { createWorld, EVENT_CHEST, EVENT_COIN, EVENT_COMBO, EVENT_ENEMY_FIRE, EVENT_FIRE, EVENT_GHOST, EVENT_HIT, EVENT_KEG, EVENT_OVER, EVENT_RESCUE, EVENT_SPLASH, EVENT_SUNK, EVENT_WAVE_CLEAR, EVENT_WIN } from './world.js';
 import { ACTION_CONFIRM, ACTION_FIRE, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, SCREEN_WIN } from './render.js';
 import { stageShot } from './shots.js';
@@ -53,6 +53,9 @@ function playEvents(events) {
   if (events & EVENT_CHEST) audio.chest();
   if (events & EVENT_KEG) audio.coin();
   if (events & EVENT_RESCUE) audio.chest();
+  if (events & EVENT_GHOST) audio.ghostWail();
+  if (events & EVENT_COMBO) audio.comboChime(world.state.multiplier);
+  if (events & EVENT_WAVE_CLEAR) audio.waveFanfare();
   if (events & EVENT_WIN) audio.victory();
 }
 
@@ -75,6 +78,9 @@ function runGame() {
   let accumulator = 0;
   let last = performance.now();
   let muted = false;
+  // The clock the sea runs on: it stops while paused, so clouds, gulls and fog
+  // freeze with the ships instead of drifting on behind the PAUSED overlay.
+  let visualTime = 0;
 
   // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
   function announce(message) {
@@ -111,7 +117,10 @@ function runGame() {
     }
     if (actions & ACTION_PAUSE && (screen === SCREEN_PLAY || screen === SCREEN_PAUSED)) {
       screen = screen === SCREEN_PLAY ? SCREEN_PAUSED : SCREEN_PLAY;
-      announce(screen === SCREEN_PAUSED ? 'Paused.' : 'Playing.');
+      audio.pauseBlip();
+      announce(screen === SCREEN_PAUSED
+        ? 'Paused. Press P to resume.'
+        : 'Playing.');
     }
     if (actions & ACTION_CONFIRM) {
       audio.unlock();
@@ -120,6 +129,7 @@ function runGame() {
       }
     }
 
+    if (screen !== SCREEN_PAUSED) visualTime += elapsed;
     if (screen === SCREEN_PLAY) {
       accumulator += elapsed;
       let fired = false;
@@ -135,6 +145,9 @@ function runGame() {
           input.aim(),
         );
         playEvents(events);
+        if (events & EVENT_COMBO) {
+          announce(`Combo x${world.state.multiplier}. Sinking ships without a hit pays ${world.state.multiplier} times.`);
+        }
         if (events & EVENT_OVER) {
           endGame(false);
           break;
@@ -148,7 +161,7 @@ function runGame() {
 
     // The mouse aim is shown only while playing.
     const aim = screen === SCREEN_PLAY ? input.aim() : null;
-    renderer.draw(world.state, screen, best, aim, now / 1000, muted);
+    renderer.draw(world.state, screen, best, aim, visualTime, muted);
   }
   requestAnimationFrame(frame);
 }

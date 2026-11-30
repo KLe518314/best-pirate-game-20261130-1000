@@ -2,7 +2,7 @@
 // lat/long lines, a compass rose, dotted routes and X marks, with islands, ships, treasure and
 // cannon fire on top. The crew and cargo panel sits across the top: hull, gold, cannonballs,
 // crew, wave and score. Four screens: title, play, paused, and over (sunk or victorious).
-import { FIELD, FONT, PALETTE, PLAYER, WIN_GOLD } from './config.js';
+import { FIELD, FONT, HIT_FLASH, PALETTE, PLAYER, WIN_GOLD } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -146,6 +146,18 @@ export function createRenderer(canvas) {
       ctx.stroke();
     }
 
+    // Fog banks drifting low over the water — the Ghost Ship sails out of these.
+    ctx.fillStyle = PALETTE.mist;
+    for (let i = 0; i < 3; i += 1) {
+      const fx = ((i * 470 + time * 9) % (FIELD.width + 360)) - 180;
+      const fy = 210 + i * 170 + Math.sin(time * 0.3 + i * 2.1) * 14;
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, 150, 26, 0, 0, TAU);
+      ctx.ellipse(fx + 90, fy + 12, 110, 20, 0, 0, TAU);
+      ctx.ellipse(fx - 80, fy + 10, 90, 18, 0, 0, TAU);
+      ctx.fill();
+    }
+
     drawCompass(1200, 66, time);
   }
 
@@ -220,10 +232,24 @@ export function createRenderer(canvas) {
     }
   }
 
-  /** A galleon seen from above: hull, deck, sail, flag and wake. */
+  /** A galleon seen from above: hull, deck, sail, flag and wake. A ghost ship is
+   *  drawn half-seen: pale green, semi-transparent, with a cold glow around it. */
   function drawShip(x, y, heading, opts) {
     const bob = Math.sin(opts.time * 2 + (opts.phase || 0)) * 1.5;
+    const ghost = !!opts.ghost;
+    // A ghost flickers as it drifts, never quite solid.
+    const ghostAlpha = ghost ? 0.52 + Math.sin(opts.time * 3 + (opts.phase || 0)) * 0.12 : 1;
     ctx.save();
+    if (ghost) {
+      ctx.globalAlpha = ghostAlpha;
+      const glow = ctx.createRadialGradient(x, y, 4, x, y, 62);
+      glow.addColorStop(0, PALETTE.ghostGlow);
+      glow.addColorStop(1, 'rgba(160, 220, 170, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, 62, 0, TAU);
+      ctx.fill();
+    }
     ctx.translate(x, y + bob * 0.4);
     ctx.rotate(heading);
     // Wake: foam trailing behind the stern.
@@ -420,6 +446,27 @@ export function createRenderer(canvas) {
         ctx.fillStyle = `rgba(242, 201, 76, ${a})`;
       } else if (pt.kind === 'foam') {
         ctx.fillStyle = `rgba(207, 238, 247, ${a * 0.7})`;
+      } else if (pt.kind === 'puff') {
+        // Cannon smoke: grey, slow, and swelling as it thins out.
+        ctx.fillStyle = `rgba(205, 210, 215, ${a * 0.55})`;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size * (1.6 - a * 0.6), 0, TAU);
+        ctx.fill();
+        continue;
+      } else if (pt.kind === 'wake') {
+        // The widening white trail behind a sailing ship.
+        ctx.fillStyle = `rgba(207, 238, 247, ${a * 0.45})`;
+        ctx.beginPath();
+        ctx.ellipse(pt.x, pt.y, pt.size * (2.2 - a), pt.size * (1.3 - a * 0.5), 0, 0, TAU);
+        ctx.fill();
+        continue;
+      } else if (pt.kind === 'mist') {
+        // Cold fog where a Ghost Ship arrived or went down.
+        ctx.fillStyle = `rgba(200, 225, 205, ${a * 0.5})`;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size * (1.8 - a * 0.8), 0, TAU);
+        ctx.fill();
+        continue;
       } else {
         ctx.fillStyle = `rgba(190, 225, 240, ${a})`;
       }
@@ -507,6 +554,23 @@ export function createRenderer(canvas) {
     ctx.font = 'bold 15px ' + FONT;
     ctx.fillText(`${state.score}`, x + 52, 31);
     x += 52 + String(state.score).length * 10 + 24;
+    // The combo multiplier: a gold badge that only shows while a streak is alive.
+    // Sinking ships without taking a hit raises it; a hit drops it back to x1.
+    if (state.multiplier > 1) {
+      const label = `x${state.multiplier} COMBO`;
+      ctx.font = 'bold 14px ' + FONT;
+      const labelW = ctx.measureText(label).width + 20;
+      ctx.fillStyle = 'rgba(242, 201, 76, 0.22)';
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 1.5;
+      roundRect(x - 4, 17, labelW, 26, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.bannerGold;
+      ctx.textAlign = 'left';
+      ctx.fillText(label, x + 6, 31);
+      x += labelW + 12;
+    }
     if (best > 0) {
       ctx.fillStyle = PALETTE.muted;
       ctx.font = '12px ' + FONT;
@@ -530,6 +594,76 @@ export function createRenderer(canvas) {
     });
   }
 
+  /** The WAVE CLEARED banner: big gold letters across the middle of the chart,
+   *  fading out over the last half second of its life. */
+  function drawBanner(banner) {
+    const fade = banner.timer < 0.5 ? Math.max(0, banner.timer / 0.5) : 1;
+    const rise = (1 - banner.timer / banner.max) * -12;
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = PALETTE.bannerGold;
+    ctx.font = 'bold 44px ' + FONT;
+    ctx.fillText(banner.text, FIELD.width / 2, 190 + rise);
+    ctx.fillStyle = PALETTE.text;
+    ctx.font = '20px ' + FONT;
+    ctx.fillText(banner.sub, FIELD.width / 2, 232 + rise);
+    ctx.restore();
+  }
+
+  /** The red vignette that closes in when the hull takes a hit. */
+  function drawFlash(flash) {
+    if (flash <= 0) return;
+    const strength = flash / HIT_FLASH;
+    const gradient = ctx.createRadialGradient(
+      FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.28,
+      FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.75,
+    );
+    gradient.addColorStop(0, 'rgba(229, 83, 75, 0)');
+    gradient.addColorStop(1, `rgba(229, 83, 75, ${0.55 * strength})`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  }
+
+  /** The How to Play panel on the title screen: every control, in one place. */
+  function drawHowTo() {
+    const rows = [
+      ['↑ ↓  /  W S', 'Fill the sails · spill them to slow'],
+      ['← →  /  A D', 'Turn the rudder to port and starboard'],
+      ['Mouse', 'Aim the cannons — the dotted arc shows the shot'],
+      ['Space / Click', 'Fire a broadside'],
+      ['P / Esc', 'Pause the voyage'],
+      ['M', 'Mute the sea shanty of cannon fire'],
+    ];
+    const w = 560;
+    const h = 34 + rows.length * 30;
+    const x = (FIELD.width - w) / 2;
+    const y = FIELD.height / 2 + 80;
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 26, 40, 0.72)';
+    ctx.strokeStyle = PALETTE.panelEdge;
+    ctx.lineWidth = 1;
+    roundRect(x, y, w, h, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = PALETTE.bannerGold;
+    ctx.font = 'bold 16px ' + FONT;
+    ctx.textAlign = 'center';
+    ctx.fillText('HOW TO PLAY', FIELD.width / 2, y + 20);
+    ctx.font = '15px ' + FONT;
+    rows.forEach((row, i) => {
+      const ry = y + 46 + i * 30;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = PALETTE.text;
+      ctx.fillText(row[0], x + 26, ry);
+      ctx.fillStyle = PALETTE.muted;
+      ctx.fillText(row[1], x + 190, ry);
+    });
+    ctx.restore();
+  }
+
   function draw(state, screen, best, aim, time, muted) {
     resize();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -545,16 +679,18 @@ export function createRenderer(canvas) {
     }
     for (const e of state.enemies) {
       const navy = e.kind === 'navy';
+      const ghost = e.kind === 'ghost';
       drawShip(e.x, e.y, e.heading, {
         time,
         phase: e.x * 0.01,
         speed: 60,
-        hullColor: navy ? '#7a6a4f' : '#5d4030',
-        hullDark: navy ? '#4e4433' : '#3a2818',
-        deckColor: navy ? '#b09a6a' : '#8a6a42',
-        sailColor: navy ? PALETTE.navySail : PALETTE.rivalSail,
-        sailShadow: navy ? '#c8ccd2' : '#22262e',
-        flagColor: navy ? PALETTE.flagRed : PALETTE.flag,
+        ghost,
+        hullColor: ghost ? PALETTE.ghostHull : navy ? '#7a6a4f' : '#5d4030',
+        hullDark: ghost ? PALETTE.ghostHullDark : navy ? '#4e4433' : '#3a2818',
+        deckColor: ghost ? '#a9c4a4' : navy ? '#b09a6a' : '#8a6a42',
+        sailColor: ghost ? PALETTE.ghostSail : navy ? PALETTE.navySail : PALETTE.rivalSail,
+        sailShadow: ghost ? PALETTE.ghostSailShadow : navy ? '#c8ccd2' : '#22262e',
+        flagColor: ghost ? PALETTE.ghostSail : navy ? PALETTE.flagRed : PALETTE.flag,
         skull: !navy,
       });
       // Enemy hull pips.
@@ -584,20 +720,27 @@ export function createRenderer(canvas) {
     }
     for (const b of state.balls) drawBall(b);
     drawParticles(state.particles);
+    drawFlash(state.flash);
     drawPanel(state, best);
+    if (state.banner) drawBanner(state.banner);
 
     if (screen === SCREEN_TITLE) {
       drawOverlay('BLACKSAIL', [
         'Treasure of the Crimson Tide',
-        '',
-        'Steer with arrow keys or WASD  ·  aim with the mouse  ·  fire with Space or click',
         'Sink enemy ships, gather 200 gold, and take the Crimson Treasure.',
-        '',
         'Press Enter or click to set sail',
         best > 0 ? `Best score: ${best}` : '',
       ], '#f2c94c');
+      drawHowTo();
     } else if (screen === SCREEN_PAUSED) {
-      drawOverlay('BECALMED', ['Paused — press P or Esc to sail on', 'M toggles sound' + (muted ? ' (muted)' : '')]);
+      drawOverlay('PAUSED', [
+        '— press P to resume —',
+        '',
+        'Arrows / WASD steer  ·  mouse aims  ·  Space fires',
+        'P / Esc resumes  ·  M toggles sound' + (muted ? ' (muted)' : ''),
+        '',
+        'The sea waits for no captain, but it will wait for you.',
+      ]);
     } else if (screen === SCREEN_OVER) {
       drawOverlay('YOUR SHIP HAS SUNK', [
         `Score ${state.score}  ·  Gold ${state.gold}  ·  Waves cleared ${state.wave - 1}  ·  Ships sunk ${state.sunk}`,

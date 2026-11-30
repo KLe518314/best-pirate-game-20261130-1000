@@ -1,9 +1,13 @@
 // The game itself: a pirate galleon on a charted sea. The player steers with the sails and
 // the rudder, aims the cannons with the mouse, and fires. Enemy ships sail in from the horizon
-// and shoot back. Treasure drifts on the water; sailing over it fills the hold. The crew works
-// the guns, so a fuller crew reloads faster. Collect WIN_GOLD gold to take the Crimson Treasure
+// and shoot back — navy frigates tack to cut the player off, rival pirates break and run when
+// their hull is nearly gone, and Ghost Ships drift out of the fog from wave 2, worth double.
+// Treasure drifts on the water; sailing over it fills the hold. The crew works
+// the guns, so a fuller crew reloads faster. Sinking ships without taking a hit builds a combo
+// multiplier that pays more gold and score on every prize, until a hit breaks the streak.
+// Collect WIN_GOLD gold to take the Crimson Treasure
 // and win; lose the hull and the ship goes down.
-import { BALL, ENEMY, FIELD, ISLAND, PLAYER, STEP, TREASURE, WAVE, WIN_GOLD } from './config.js';
+import { BALL, COMBO, ENEMY, FIELD, GHOST, HIT_FLASH, ISLAND, PLAYER, STEP, TREASURE, WAVE, WIN_GOLD } from './config.js';
 
 export const EVENT_HIT = 1;
 export const EVENT_SUNK = 2;
@@ -16,6 +20,12 @@ export const EVENT_ENEMY_FIRE = 128;
 export const EVENT_SPLASH = 256;
 export const EVENT_KEG = 512;
 export const EVENT_RESCUE = 1024;
+/** A Ghost Ship has drifted out of the fog. */
+export const EVENT_GHOST = 2048;
+/** The combo multiplier rose after a sinking with no hit in between. */
+export const EVENT_COMBO = 4096;
+/** A wave was cleared and its bonus paid. */
+export const EVENT_WAVE_CLEAR = 8192;
 
 export const KIND_COIN = 'coin';
 export const KIND_CHEST = 'chest';
@@ -55,6 +65,14 @@ export function createWorld(random) {
     score: 0,
     gold: 0,
     sunk: 0,
+    ghostsSunk: 0,
+    /** Consecutive sinkings since the last hit, and the prize multiplier they earn. */
+    combo: 0,
+    multiplier: 1,
+    /** Seconds left of the red damage flash; 0 when the hull is unhurt. */
+    flash: 0,
+    /** The wave-clear banner on screen, or null. { text, sub, timer, max } */
+    banner: null,
     time: 0,
     coinTimer: 0,
     chestTimer: 0,
@@ -115,6 +133,11 @@ export function createWorld(random) {
     state.score = 0;
     state.gold = 0;
     state.sunk = 0;
+    state.ghostsSunk = 0;
+    state.combo = 0;
+    state.multiplier = 1;
+    state.flash = 0;
+    state.banner = null;
     state.time = 0;
     state.coinTimer = 1.0;
     state.chestTimer = TREASURE.chestInterval * 0.6;
@@ -161,8 +184,28 @@ export function createWorld(random) {
     else if (edge === 1) { x = FIELD.width + 40; y = random() * FIELD.height; }
     else if (edge === 2) { x = random() * FIELD.width; y = -40; }
     else { x = random() * FIELD.width; y = FIELD.height + 40; }
-    const rival = random() < 0.45;
     const bonus = Math.floor((state.wave - 1) / 3);
+    // From wave 2 on, some arrivals are Ghost Ships: pale, fast, and worth double.
+    if (state.wave >= GHOST.minWave && random() < GHOST.spawnChance) {
+      state.enemies.push({
+        kind: 'ghost',
+        x,
+        y,
+        heading: angleTo(x, y, state.player.x, state.player.y),
+        speed: Math.min(GHOST.speed + state.wave * GHOST.speedPerWave, GHOST.maxSpeed),
+        hull: GHOST.hull + bonus,
+        maxHull: GHOST.hull + bonus,
+        fireTimer: 2.0 + random() * 1.5,
+        // The ghost weaves as it drifts, so its course never quite holds still.
+        weavePhase: random() * TAU,
+        tackTimer: 0,
+        tackSide: 1,
+        active: true,
+      });
+      burst(x, y, 'mist', 14, 60);
+      return EVENT_GHOST;
+    }
+    const rival = random() < 0.45;
     state.enemies.push({
       kind: rival ? 'rival' : 'navy',
       x,
@@ -172,8 +215,32 @@ export function createWorld(random) {
       hull: (rival ? ENEMY.rivalHull : ENEMY.navyHull) + bonus,
       maxHull: (rival ? ENEMY.rivalHull : ENEMY.navyHull) + bonus,
       fireTimer: 1.5 + random() * 1.5,
+      weavePhase: random() * TAU,
+      // Navy frigates tack: every couple of seconds they swing to the other side
+      // of their course, which is what makes an interception look like sailing.
+      tackTimer: 1 + random() * 2,
+      tackSide: random() < 0.5 ? -1 : 1,
       active: true,
     });
+    return 0;
+  }
+
+  /** A slow grey puff that hangs where a cannon just fired. */
+  function puff(x, y, angle) {
+    for (let i = 0; i < 5; i += 1) {
+      const spread = (random() - 0.5) * 1.1;
+      const back = 30 + random() * 40;
+      state.particles.push({
+        x: x + (random() - 0.5) * 10,
+        y: y + (random() - 0.5) * 10,
+        vx: -Math.cos(angle + spread) * back,
+        vy: -Math.sin(angle + spread) * back,
+        life: 0.9 + random() * 0.7,
+        maxLife: 1.6,
+        kind: 'puff',
+        size: 7 + random() * 6,
+      });
+    }
   }
 
   function burst(x, y, kind, count, speed) {
@@ -211,6 +278,7 @@ export function createWorld(random) {
       ? angleTo(p.x, p.y, aim.x, aim.y)
       : p.heading;
     fireBall(p.x, p.y, angle, 'player');
+    puff(p.x + Math.cos(angle) * (PLAYER.radius + 4), p.y + Math.sin(angle) * (PLAYER.radius + 4), angle);
     p.balls -= 1;
     // A fuller crew works the guns faster.
     p.reload = PLAYER.reload * (PLAYER.crew / Math.max(p.crew, PLAYER.minCrew));
@@ -222,6 +290,11 @@ export function createWorld(random) {
     if (!p.alive || p.invuln > 0) return 0;
     p.hull -= amount;
     p.invuln = PLAYER.invulnerable;
+    // A hit breaks the streak: the combo multiplier falls back to x1.
+    state.combo = 0;
+    state.multiplier = 1;
+    // The screen flashes red with the blow.
+    state.flash = HIT_FLASH;
     if (p.crew > PLAYER.minCrew) p.crew -= 1;
     burst(p.x, p.y, 'smoke', 10, 90);
     if (p.hull <= 0) {
@@ -238,12 +311,28 @@ export function createWorld(random) {
   function sinkEnemy(enemy) {
     enemy.active = false;
     state.sunk += 1;
-    state.score += ENEMY.sinkScore;
+    const ghost = enemy.kind === 'ghost';
+    if (ghost) state.ghostsSunk += 1;
+    // The prize is paid at the current multiplier, then the streak grows: sink ships
+    // without taking a hit and the next one pays more. The gold itself comes from
+    // the wreck's spilled coins and from treasure, both paid at the multiplier.
+    const mult = state.multiplier;
+    const baseScore = ghost ? GHOST.sinkScore : ENEMY.sinkScore;
+    state.score += baseScore * mult;
+    state.combo += 1;
+    let raised = 0;
+    const next = Math.min(state.multiplier + 1, COMBO.max);
+    if (next > state.multiplier) {
+      state.multiplier = next;
+      raised = EVENT_COMBO;
+    }
     burst(enemy.x, enemy.y, 'fire', 22, 150);
     burst(enemy.x, enemy.y, 'smoke', 16, 100);
     burst(enemy.x, enemy.y, 'splash', 12, 120);
-    // The wreck spills its gold: coins scatter on the water.
-    const coins = 2 + Math.floor(random() * 2);
+    if (ghost) burst(enemy.x, enemy.y, 'mist', 18, 90);
+    // The wreck spills its gold: coins scatter on the water. A ghost's wreck
+    // spills double — twice the coins of a living ship.
+    const coins = ghost ? GHOST.spillCoins : 2 + Math.floor(random() * 2);
     for (let i = 0; i < coins; i += 1) {
       state.treasures.push({
         kind: KIND_COIN,
@@ -254,23 +343,25 @@ export function createWorld(random) {
       });
     }
     if (random() < 0.35) spawnTreasure(KIND_KEG);
-    return EVENT_SUNK;
+    return EVENT_SUNK | raised;
   }
 
   function collectTreasure(t) {
     const p = state.player;
     t.active = false;
     if (t.kind === KIND_COIN) {
-      p.gold += TREASURE.coinValue;
-      state.gold += TREASURE.coinValue;
-      state.score += TREASURE.coinValue;
+      const value = TREASURE.coinValue * state.multiplier;
+      p.gold += value;
+      state.gold += value;
+      state.score += value;
       burst(t.x, t.y, 'spark', 8, 70);
       return EVENT_COIN;
     }
     if (t.kind === KIND_CHEST) {
-      p.gold += TREASURE.chestValue;
-      state.gold += TREASURE.chestValue;
-      state.score += TREASURE.chestValue;
+      const value = TREASURE.chestValue * state.multiplier;
+      p.gold += value;
+      state.gold += value;
+      state.score += value;
       burst(t.x, t.y, 'spark', 16, 110);
       return EVENT_CHEST;
     }
@@ -304,16 +395,30 @@ export function createWorld(random) {
       if (p.y < 30) { p.y = 30; p.speed *= 0.5; }
       if (p.y > FIELD.height - 30) { p.y = FIELD.height - 30; p.speed *= 0.5; }
       p.wake = Math.max(0, p.wake - dt);
+      // The wake: foam flecks at the stern, and a spreading white trail that
+      // widens and fades behind the ship as it sails.
       if (p.speed > 40 && random() < dt * 14) {
+        const sternX = p.x - Math.cos(p.heading) * PLAYER.radius;
+        const sternY = p.y - Math.sin(p.heading) * PLAYER.radius;
         state.particles.push({
-          x: p.x - Math.cos(p.heading) * PLAYER.radius,
-          y: p.y - Math.sin(p.heading) * PLAYER.radius,
+          x: sternX,
+          y: sternY,
           vx: (random() - 0.5) * 20,
           vy: (random() - 0.5) * 20,
           life: 0.7,
           maxLife: 0.7,
           kind: 'foam',
           size: 3 + random() * 4,
+        });
+        state.particles.push({
+          x: sternX + (random() - 0.5) * 14,
+          y: sternY + (random() - 0.5) * 14,
+          vx: -Math.cos(p.heading) * p.speed * 0.15,
+          vy: -Math.sin(p.heading) * p.speed * 0.15,
+          life: 1.1 + random() * 0.4,
+          maxLife: 1.5,
+          kind: 'wake',
+          size: 5 + random() * 5,
         });
       }
       if (p.reload > 0) p.reload -= dt;
@@ -340,32 +445,68 @@ export function createWorld(random) {
     if (state.toSpawn > 0) {
       state.spawnTimer -= dt;
       if (state.spawnTimer <= 0) {
-        spawnEnemy();
+        events |= spawnEnemy();
         state.toSpawn -= 1;
         state.spawnTimer = WAVE.spawnInterval;
       }
     }
     for (const e of state.enemies) {
       if (!e.active) continue;
-      const want = angleTo(e.x, e.y, p.x, p.y);
+      // A rival pirate whose hull is nearly gone breaks off and runs for it.
+      const fleeing = e.kind === 'rival' && e.hull <= 1;
+      let want;
+      let cruise;
+      if (fleeing) {
+        want = angleTo(p.x, p.y, e.x, e.y);
+        cruise = Math.min(e.speed * 1.35, ENEMY.maxSpeed + 30);
+        if (random() < dt * 2) burst(e.x, e.y, 'puff', 1, 20);
+      } else if (e.kind === 'navy') {
+        // A navy frigate does not chase where the player is: it sails to where the
+        // player will be, leading the target by the closing time, and tacks across
+        // its course as it closes, like a real interception.
+        const dist = Math.hypot(p.x - e.x, p.y - e.y);
+        const closing = Math.max(e.speed + p.speed, 60);
+        const lead = dist / closing;
+        const px = p.x + Math.cos(p.heading) * p.speed * lead;
+        const py = p.y + Math.sin(p.heading) * p.speed * lead;
+        want = angleTo(e.x, e.y, px, py);
+        e.tackTimer -= dt;
+        if (e.tackTimer <= 0) {
+          e.tackSide = -e.tackSide;
+          e.tackTimer = 2 + random() * 1.5;
+        }
+        want += 0.35 * e.tackSide;
+        cruise = Math.min(e.speed, ENEMY.speed + state.wave * ENEMY.speedPerWave);
+      } else if (e.kind === 'ghost') {
+        // The Ghost Ship drifts through the fog on a weaving course, never quite
+        // holding still, and it sails straight through islands: there is nothing
+        // solid left in it to run aground on.
+        want = angleTo(e.x, e.y, p.x, p.y);
+        want += Math.sin(state.time * 0.8 + e.weavePhase) * 0.3;
+        cruise = e.speed;
+      } else {
+        want = angleTo(e.x, e.y, p.x, p.y);
+        cruise = Math.min(e.speed, ENEMY.speed + state.wave * ENEMY.speedPerWave);
+      }
       const d = angleDelta(e.heading, want);
       const maxTurn = 1.5 * dt;
       e.heading += clamp(d, -maxTurn, maxTurn);
-      const capped = Math.min(e.speed, ENEMY.speed + state.wave * ENEMY.speedPerWave);
-      e.x += Math.cos(e.heading) * capped * dt;
-      e.y += Math.sin(e.heading) * capped * dt;
+      e.x += Math.cos(e.heading) * cruise * dt;
+      e.y += Math.sin(e.heading) * cruise * dt;
       e.x = clamp(e.x, -60, FIELD.width + 60);
       e.y = clamp(e.y, -60, FIELD.height + 60);
-      // Islands turn an enemy aside.
-      for (const island of state.islands) {
-        const dx = e.x - island.x;
-        const dy = e.y - island.y;
-        const dist = Math.hypot(dx, dy);
-        const min = island.r + ENEMY.radius - 4;
-        if (dist < min && dist > 0.01) {
-          e.x = island.x + (dx / dist) * min;
-          e.y = island.y + (dy / dist) * min;
-          e.heading += Math.PI / 2;
+      // Islands turn an enemy aside — except a ghost, which drifts through them.
+      if (e.kind !== 'ghost') {
+        for (const island of state.islands) {
+          const dx = e.x - island.x;
+          const dy = e.y - island.y;
+          const dist = Math.hypot(dx, dy);
+          const min = island.r + ENEMY.radius - 4;
+          if (dist < min && dist > 0.01) {
+            e.x = island.x + (dx / dist) * min;
+            e.y = island.y + (dy / dist) * min;
+            e.heading += Math.PI / 2;
+          }
         }
       }
       // Ramming the player hurts both ships.
@@ -380,12 +521,15 @@ export function createWorld(random) {
           if (e.hull <= 0) events |= sinkEnemy(e);
         }
       }
-      // Fire when the player is in range and roughly ahead.
+      // Fire when the player is in range and roughly ahead. A fleeing pirate
+      // has no stomach for a fight and holds its fire while it runs.
       e.fireTimer -= dt;
       const range = Math.hypot(p.x - e.x, p.y - e.y);
-      if (p.alive && e.fireTimer <= 0 && range < ENEMY.fireRange && Math.abs(angleDelta(e.heading, want)) < 0.5) {
+      if (!fleeing && p.alive && e.fireTimer <= 0 && range < ENEMY.fireRange && Math.abs(angleDelta(e.heading, want)) < 0.5) {
         const spread = (random() - 0.5) * 0.3;
-        fireBall(e.x, e.y, want + spread, 'enemy');
+        const shotAngle = want + spread;
+        fireBall(e.x, e.y, shotAngle, 'enemy');
+        puff(e.x + Math.cos(shotAngle) * (ENEMY.radius + 4), e.y + Math.sin(shotAngle) * (ENEMY.radius + 4), shotAngle);
         e.fireTimer = ENEMY.fireInterval * (0.8 + random() * 0.5);
         events |= EVENT_ENEMY_FIRE;
       }
@@ -496,13 +640,33 @@ export function createWorld(random) {
     if (state.toSpawn === 0 && !anyEnemy && !state.over && !state.won) {
       if (state.waveBreak <= 0) {
         state.waveBreak = 2.0;
-        state.score += WAVE.clearScore;
-        p.gold += WAVE.clearBonus;
-        state.gold += WAVE.clearBonus;
+        // The clear bonus is flat, on purpose: the combo multiplier already
+        // doubles coin and chest gold, and paying the wave bonus at x5 as well
+        // would hand over a fifth of the win in a single banner. The streak
+        // still pays on every prize it touches — just not twice over here.
+        const goldBonus = WAVE.clearBonus;
+        const scoreBonus = WAVE.clearScore;
+        state.score += scoreBonus;
+        p.gold += goldBonus;
+        state.gold += goldBonus;
+        state.banner = {
+          text: 'WAVE CLEARED',
+          sub: `+${goldBonus} gold  ·  +${scoreBonus} score`,
+          timer: WAVE.bannerSeconds,
+          max: WAVE.bannerSeconds,
+        };
+        events |= EVENT_WAVE_CLEAR;
       } else {
         state.waveBreak -= dt;
         if (state.waveBreak <= 0) startWave(state.wave + 1);
       }
+    }
+
+    // --- the damage flash and the banner fade on their own clocks ---
+    if (state.flash > 0) state.flash = Math.max(0, state.flash - dt);
+    if (state.banner) {
+      state.banner.timer -= dt;
+      if (state.banner.timer <= 0) state.banner = null;
     }
 
     // --- the win: the hold is full of gold ---

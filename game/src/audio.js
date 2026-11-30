@@ -129,5 +129,50 @@ export function createAudio() {
         tone(ctx, when + i * 0.13, freq, freq, 0.22, 0.2, 'triangle');
       });
     },
+    /** The Ghost Ship's wail: a cold sine sliding down through the fog, doubled
+     *  a little flat so it beats against itself. */
+    ghostWail() {
+      if (muted) return;
+      const ctx = ensure();
+      if (!ctx) return;
+      const when = ctx.currentTime;
+      tone(ctx, when, 620, 170, 1.2, 0.16, 'sine');
+      tone(ctx, when + 0.05, 587, 160, 1.2, 0.12, 'sine');
+      tone(ctx, when + 0.5, 310, 120, 0.7, 0.1, 'triangle');
+    },
+    /** A short blip when the voyage is paused or resumed. */
+    pauseBlip() {
+      if (muted) return;
+      const ctx = ensure();
+      if (!ctx) return;
+      const when = ctx.currentTime;
+      tone(ctx, when, 660, 660, 0.07, 0.14, 'square');
+      tone(ctx, when + 0.09, 880, 880, 0.09, 0.12, 'square');
+    },
+    /** The combo chime: an ascending run that climbs higher as the multiplier
+     *  grows, so a x5 streak sounds richer than a x2 one. */
+    comboChime(multiplier) {
+      if (muted) return;
+      const ctx = ensure();
+      if (!ctx) return;
+      const when = ctx.currentTime;
+      const steps = Math.max(2, Math.min(5, multiplier || 1));
+      const base = [784, 988, 1175, 1319, 1568];
+      for (let i = 0; i < steps; i += 1) {
+        tone(ctx, when + i * 0.07, base[i], base[i], 0.16, 0.16, 'triangle');
+      }
+    },
+    /** A wave-clear fanfare: the victory run stretched out with a fifth note
+     *  on top, so clearing a wave sounds like a small victory of its own. */
+    waveFanfare() {
+      if (muted) return;
+      const ctx = ensure();
+      if (!ctx) return;
+      const when = ctx.currentTime;
+      [523, 659, 784, 1046, 1319].forEach((freq, i) => {
+        tone(ctx, when + i * 0.11, freq, freq, 0.26, 0.18, 'triangle');
+      });
+      tone(ctx, when + 0.55, 1568, 1568, 0.4, 0.16, 'triangle');
+    },
   };
 }

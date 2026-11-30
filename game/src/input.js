@@ -14,7 +14,8 @@ const LEFT = new Set(['ArrowLeft', 'KeyA']);
 const RIGHT = new Set(['ArrowRight', 'KeyD']);
 const CONFIRM = new Set(['Enter']);
 const FIRE = new Set(['Space']);
-const PAUSE = new Set(['KeyP', 'Escape']);
+// P and Esc pause; the Pause/Break key does the same on keyboards that have one.
+const PAUSE = new Set(['KeyP', 'Escape', 'Pause']);
 const MUTE = new Set(['KeyM']);
 
 export function createInput(target) {

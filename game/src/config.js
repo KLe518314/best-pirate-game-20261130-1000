@@ -62,6 +62,32 @@ export const ENEMY = {
   radius: 24,
 };
 
+/** The Ghost Ship: a pale, half-seen raider that drifts out of the fog from wave 2 on.
+ *  Faster than a frigate, worth double gold when sunk, and it sails straight through
+ *  islands — there is nothing solid left in it to run aground on. */
+export const GHOST = {
+  hull: 2,
+  /** Base speed; it outruns a frigate and nearly keeps up with the player. */
+  speed: 185,
+  speedPerWave: 4,
+  maxSpeed: 220,
+  /** Chance that a spawned enemy is a ghost, once the wave allows it. */
+  spawnChance: 0.16,
+  minWave: 2,
+  /** Score for sinking one, before the combo multiplier. */
+  sinkScore: 100,
+  /** Coins spilled when one goes down (a normal wreck spills 2-3). */
+  spillCoins: 5,
+  radius: 24,
+};
+
+/** The combo multiplier: sink ships without taking a hit and every prize pays more.
+ *  The first sinking pays at x1; each further sinking in the streak raises the
+ *  multiplier by one, up to the cap. Any hull damage resets the streak to x1. */
+export const COMBO = {
+  max: 5,
+};
+
 export const TREASURE = {
   coinValue: 5,
   chestValue: 25,
@@ -93,7 +119,12 @@ export const WAVE = {
   /** Gold bonus for clearing a wave. */
   clearBonus: 20,
   clearScore: 100,
+  /** Seconds the WAVE CLEARED banner stays on the water. */
+  bannerSeconds: 2.2,
 };
+
+/** How long the red damage flash lingers after the hull is hit, in seconds. */
+export const HIT_FLASH = 0.45;
 
 export const PALETTE = {
   seaDeep: '#0b3d66',
@@ -126,6 +157,18 @@ export const PALETTE = {
   hurt: '#e5534b',
   heal: '#58c98a',
   arc: '#ffe9a8',
+  /** The Ghost Ship's pale, half-seen green. */
+  ghostSail: '#cfe8c9',
+  ghostSailShadow: '#9dbf9a',
+  ghostHull: '#8fae94',
+  ghostHullDark: '#5f7d66',
+  ghostGlow: 'rgba(160, 220, 170, 0.30)',
+  /** Cannon smoke and the fog the Ghost Ship drifts through. */
+  smokePuff: 'rgba(205, 210, 215, 0.85)',
+  mist: 'rgba(220, 235, 240, 0.16)',
+  /** The red edge of the damage vignette. */
+  flashRed: 'rgba(229, 83, 75, 0.55)',
+  bannerGold: '#ffd76a',
 };
 
 export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
