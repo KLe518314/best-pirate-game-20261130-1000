@@ -7,7 +7,7 @@
 // Serve the game locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError } from './vendor/makefun-game.ts';
@@ -34,8 +34,20 @@ if (existsSync(join(here, 'screenshots'))) {
   cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 }
 
+const dossierPath = join(out, 'dossier.json');
 try {
-  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+  writeFileSync(dossierPath, buildDossier(out, caps));
+  // A written dossier is the whole point of this entrypoint: if it is not on
+  // disk after the write, say so loudly instead of reporting a quiet success.
+  if (!existsSync(dossierPath)) {
+    console.error('main.ts: dossier.json was not written, refusing to report success');
+    process.exitCode = 1;
+  } else {
+    const shotCount = existsSync(join(here, 'screenshots'))
+      ? readdirSync(join(here, 'screenshots')).length
+      : 0;
+    console.log(`main.ts: copied game/ and ${shotCount} screenshots to ${out}; dossier written to ${dossierPath}`);
+  }
 } catch (err) {
   if (err instanceof DossierError) {
     console.error(`main.ts: no dossier.json written: ${err.message}`);

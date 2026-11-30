@@ -8,6 +8,7 @@
 // Collect WIN_GOLD gold to take the Crimson Treasure
 // and win; lose the hull and the ship goes down.
 import { BALL, COMBO, ENEMY, FIELD, GHOST, HIT_FLASH, ISLAND, PLAYER, STEP, TREASURE, WAVE, WIN_GOLD } from './config.js';
+import { DRIFTWOOD, STORM, WHIRLPOOL } from './config.js';
 
 export const EVENT_HIT = 1;
 export const EVENT_SUNK = 2;
@@ -26,11 +27,20 @@ export const EVENT_GHOST = 2048;
 export const EVENT_COMBO = 4096;
 /** A wave was cleared and its bonus paid. */
 export const EVENT_WAVE_CLEAR = 8192;
+/** A storm is rolling in over the chart. */
+export const EVENT_STORM = 16384;
+/** Lightning struck inside the storm. */
+export const EVENT_THUNDER = 32768;
+/** Driftwood was fished aboard and patched the hull. */
+export const EVENT_DRIFTWOOD = 65536;
+/** A whirlpool opened up on the water. */
+export const EVENT_WHIRLPOOL = 131072;
 
 export const KIND_COIN = 'coin';
 export const KIND_CHEST = 'chest';
 export const KIND_KEG = 'keg';
 export const KIND_SAILOR = 'sailor';
+export const KIND_DRIFTWOOD = 'driftwood';
 
 const TAU = Math.PI * 2;
 
@@ -73,6 +83,23 @@ export function createWorld(random) {
     flash: 0,
     /** The wave-clear banner on screen, or null. { text, sub, timer, max } */
     banner: null,
+    /** Whirlpools turning on the water right now. */
+    whirlpools: [],
+    /** Seconds until the next storm; 0 and falling while one is overhead. */
+    stormIn: 0,
+    /** Seconds the storm overhead has left, and how long it lasts in all. */
+    stormLeft: 0,
+    stormTotal: 0,
+    /** The storm wind's heading, and how hard it is blowing right now, 0 to 1. */
+    stormWind: 0,
+    stormStrength: 0,
+    /** Seconds left of the lightning flash; 0 when the sky is dark again. */
+    stormFlash: 0,
+    /** Seconds until the next lightning strike inside the storm. */
+    stormStrikes: 0,
+    /** Seconds until the next driftwood plank and the next whirlpool arrive. */
+    driftwoodTimer: 0,
+    whirlTimer: 0,
     time: 0,
     coinTimer: 0,
     chestTimer: 0,
@@ -115,6 +142,9 @@ export function createWorld(random) {
       invuln: 0,
       alive: true,
       wake: 0,
+      /** Seconds until the next island strike can bite: scraping along a shore
+       *  is one long graze, not sixty separate wrecks a second. */
+      ramCooldown: 0,
     };
   }
 
@@ -138,6 +168,16 @@ export function createWorld(random) {
     state.multiplier = 1;
     state.flash = 0;
     state.banner = null;
+    state.whirlpools = [];
+    state.stormIn = STORM.firstDelayMin + random() * STORM.firstDelaySpan;
+    state.stormLeft = 0;
+    state.stormTotal = 0;
+    state.stormWind = 0;
+    state.stormStrength = 0;
+    state.stormFlash = 0;
+    state.stormStrikes = 0;
+    state.driftwoodTimer = DRIFTWOOD.firstDelay;
+    state.whirlTimer = WHIRLPOOL.firstDelay + random() * WHIRLPOOL.firstDelaySpan;
     state.time = 0;
     state.coinTimer = 1.0;
     state.chestTimer = TREASURE.chestInterval * 0.6;
@@ -370,15 +410,133 @@ export function createWorld(random) {
       burst(t.x, t.y, 'spark', 8, 70);
       return EVENT_KEG;
     }
+    if (t.kind === KIND_DRIFTWOOD) {
+      // The crew fishes the plank aboard and nails it over the worst of the
+      // holes: ten hull back, never more than the ship was built with.
+      p.hull = Math.min(PLAYER.maxHull, p.hull + DRIFTWOOD.heal);
+      burst(t.x, t.y, 'spark', 10, 80);
+      return EVENT_DRIFTWOOD;
+    }
     p.crew = Math.min(PLAYER.maxCrew, p.crew + TREASURE.sailorCrew);
     burst(t.x, t.y, 'spark', 8, 70);
     return EVENT_RESCUE;
+  }
+
+  /** Roll the clock for the next storm: a squall every minute or so, on the
+   *  seeded dice, so the same seed always brings the same weather. */
+  function rollStormClock() {
+    state.stormIn = STORM.gapMin + random() * STORM.gapSpan;
+  }
+
+  /** A squall arrives: it lasts a dozen seconds or so, blows from a random
+   *  quarter, and opens with a lightning strike to announce itself. */
+  function openStorm() {
+    state.stormTotal = STORM.durationMin + random() * STORM.durationSpan;
+    state.stormLeft = state.stormTotal;
+    state.stormWind = random() * TAU;
+    state.stormFlash = 0.25;
+    state.stormStrikes = 1 + random() * 2;
+    state.stormStrength = 0;
+    burst(state.player.x, state.player.y, 'mist', 10, 60);
+    return EVENT_STORM;
+  }
+
+  /** A plank of driftwood rides in on the current, drifting slowly across the
+   *  chart until the captain fishes it aboard or it washes away. */
+  function spawnDriftwood() {
+    let x = 60 + random() * (FIELD.width - 120);
+    let y = 60 + random() * (FIELD.height - 120);
+    for (let tries = 0; tries < 8; tries += 1) {
+      let clear = true;
+      for (const isle of state.islands) {
+        const apart = Math.hypot(x - isle.x, y - isle.y);
+        if (apart < isle.r + 46) { clear = false; break; }
+      }
+      if (clear) break;
+      x = 60 + random() * (FIELD.width - 120);
+      y = 60 + random() * (FIELD.height - 120);
+    }
+    state.treasures.push({
+      kind: KIND_DRIFTWOOD,
+      x,
+      y,
+      bob: random() * TAU,
+      vx: (random() - 0.5) * 26,
+      vy: (random() - 0.5) * 26,
+      active: true,
+    });
+  }
+
+  /** A whirlpool opens on open water, well clear of the player's ship and the
+   *  islands, and turns there for half a minute before it spends itself. */
+  function openWhirlpool() {
+    const p = state.player;
+    let x = 120 + random() * (FIELD.width - 240);
+    let y = 120 + random() * (FIELD.height - 240);
+    for (let tries = 0; tries < 10; tries += 1) {
+      const farFromShip = Math.hypot(x - p.x, y - p.y) > 280;
+      let offLand = true;
+      for (const isle of state.islands) {
+        if (Math.hypot(x - isle.x, y - isle.y) < isle.r + WHIRLPOOL.radius + 30) { offLand = false; break; }
+      }
+      if (farFromShip && offLand) break;
+      x = 120 + random() * (FIELD.width - 240);
+      y = 120 + random() * (FIELD.height - 240);
+    }
+    state.whirlpools.push({
+      x,
+      y,
+      r: WHIRLPOOL.radius,
+      spin: random() < 0.5 ? -1 : 1,
+      life: WHIRLPOOL.life,
+      maxLife: WHIRLPOOL.life,
+      phase: random() * TAU,
+    });
+    burst(x, y, 'splash', 14, 110);
+    return EVENT_WHIRLPOOL;
   }
 
   function step(dt, sail, turn, fire, aim) {
     let events = 0;
     if (state.over || state.won) return events;
     state.time += dt;
+    // --- storms roll in on a seeded clock ---
+    if (state.stormLeft > 0) {
+      state.stormLeft -= dt;
+      state.stormFlash = Math.max(0, state.stormFlash - dt);
+      // The wind rises over the first two seconds and dies over the last two,
+      // so a squall arrives and leaves instead of switching on and off.
+      const rampIn = (state.stormTotal - state.stormLeft) / 2;
+      const rampOut = state.stormLeft / 2;
+      state.stormStrength = Math.max(0, Math.min(1, rampIn, rampOut));
+      if (random() < STORM.rainRate * dt) {
+        state.particles.push({
+          x: random() * FIELD.width,
+          y: -12,
+          vx: Math.cos(state.stormWind) * 60 - 40,
+          vy: 640 + random() * 160,
+          life: 1.1,
+          maxLife: 1.1,
+          kind: 'rain',
+          size: 14 + random() * 10,
+        });
+      }
+      state.stormStrikes -= dt;
+      if (state.stormStrikes <= 0) {
+        state.stormFlash = 0.22;
+        state.stormStrikes = STORM.strikeGap + random() * STORM.strikeSpan;
+        events |= EVENT_THUNDER;
+      }
+      if (state.stormLeft <= 0) {
+        state.stormStrength = 0;
+        rollStormClock();
+      }
+    } else {
+      state.stormIn -= dt;
+      if (state.stormIn <= 0) {
+        events |= openStorm();
+      }
+    }
     const p = state.player;
 
     // --- the player's ship ---
@@ -394,6 +552,13 @@ export function createWorld(random) {
       if (p.x > FIELD.width - 30) { p.x = FIELD.width - 30; p.speed *= 0.5; }
       if (p.y < 30) { p.y = 30; p.speed *= 0.5; }
       if (p.y > FIELD.height - 30) { p.y = FIELD.height - 30; p.speed *= 0.5; }
+      // A storm overhead shoves the ship downwind, sails or no sails.
+      if (state.stormStrength > 0) {
+        p.x += Math.cos(state.stormWind) * STORM.windPush * state.stormStrength * dt;
+        p.y += Math.sin(state.stormWind) * STORM.windPush * state.stormStrength * dt;
+        p.x = clamp(p.x, 30, FIELD.width - 30);
+        p.y = clamp(p.y, 30, FIELD.height - 30);
+      }
       p.wake = Math.max(0, p.wake - dt);
       // The wake: foam flecks at the stern, and a spreading white trail that
       // widens and fades behind the ship as it sails.
@@ -423,8 +588,13 @@ export function createWorld(random) {
       }
       if (p.reload > 0) p.reload -= dt;
       if (p.invuln > 0) p.invuln -= dt;
+      if (p.ramCooldown > 0) p.ramCooldown -= dt;
       if (fire) events |= playerFire(aim);
-      // Ramming an island hurts and bounces the ship off.
+      // Ramming an island hurts and bounces the ship off. The ship is pushed
+      // back out every step it touches land, but the strike itself — the hull
+      // damage, the spray and the sound — only fires once per graze: pressed
+      // against a shore by wind and sail, the hull scrapes instead of
+      // shattering sixty times a second.
       for (const island of state.islands) {
         const dx = p.x - island.x;
         const dy = p.y - island.y;
@@ -434,9 +604,12 @@ export function createWorld(random) {
           p.x = island.x + (dx / d) * min;
           p.y = island.y + (dy / d) * min;
           p.speed *= 0.4;
-          events |= damagePlayer(ISLAND.ramDamage);
-          burst(p.x, p.y, 'splash', 10, 100);
-          events |= EVENT_SPLASH;
+          if (p.ramCooldown <= 0) {
+            p.ramCooldown = 0.5;
+            events |= damagePlayer(ISLAND.ramDamage);
+            burst(p.x, p.y, 'splash', 10, 100);
+            events |= EVENT_SPLASH;
+          }
         }
       }
     }
@@ -535,6 +708,38 @@ export function createWorld(random) {
       }
     }
 
+    // --- whirlpools drag at the ship ---
+    for (const w of state.whirlpools) {
+      w.life -= dt;
+      w.phase += dt * 2.2;
+      if (!p.alive) continue;
+      const dx = w.x - p.x;
+      const dy = w.y - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < WHIRLPOOL.grip && dist > 4) {
+        // The pull bites harder the closer the ship gets to the middle, and the
+        // spin turns her heading round, so the rudder stops answering cleanly.
+        const grip = 1 - dist / WHIRLPOOL.grip;
+        const pull = WHIRLPOOL.pull * (0.35 + grip);
+        p.x += (dx / dist) * pull * dt;
+        p.y += (dy / dist) * pull * dt;
+        p.heading += WHIRLPOOL.spin * grip * dt * w.spin;
+        if (random() < dt * 6) {
+          state.particles.push({
+            x: p.x + (random() - 0.5) * 30,
+            y: p.y + (random() - 0.5) * 30,
+            vx: (random() - 0.5) * 30,
+            vy: (random() - 0.5) * 30,
+            life: 0.6,
+            maxLife: 0.6,
+            kind: 'foam',
+            size: 3 + random() * 3,
+          });
+        }
+      }
+    }
+    state.whirlpools = state.whirlpools.filter((w) => w.life > 0);
+
     // --- cannonballs fly ---
     for (const b of state.balls) {
       if (!b.active) continue;
@@ -588,6 +793,19 @@ export function createWorld(random) {
       }
     }
 
+    // --- driftwood floats by, and whirlpools open on the water ---
+    state.driftwoodTimer -= dt;
+    if (state.driftwoodTimer <= 0) {
+      const afloat = state.treasures.filter((t) => t.active && t.kind === KIND_DRIFTWOOD).length;
+      if (afloat < DRIFTWOOD.maxAfloat) spawnDriftwood();
+      state.driftwoodTimer = DRIFTWOOD.interval + random() * DRIFTWOOD.intervalSpan;
+    }
+    state.whirlTimer -= dt;
+    if (state.whirlTimer <= 0) {
+      if (state.whirlpools.length < WHIRLPOOL.maxActive) events |= openWhirlpool();
+      state.whirlTimer = WHIRLPOOL.gapMin + random() * WHIRLPOOL.gapSpan;
+    }
+
     // --- treasure drifts in and is picked up ---
     state.coinTimer -= dt;
     if (state.coinTimer <= 0) {
@@ -614,6 +832,14 @@ export function createWorld(random) {
       for (const t of state.treasures) {
         if (!t.active) continue;
         t.bob += dt * 2;
+        // Driftwood rides the current, slow and steady, and turns back off the
+        // shallows at the chart's edge instead of washing out of the game.
+        if (t.kind === KIND_DRIFTWOOD) {
+          t.x += (t.vx || 0) * dt;
+          t.y += (t.vy || 0) * dt;
+          if (t.x < 24 || t.x > FIELD.width - 24) t.vx = -(t.vx || 0);
+          if (t.y < 24 || t.y > FIELD.height - 24) t.vy = -(t.vy || 0);
+        }
         const dx = t.x - p.x;
         const dy = t.y - p.y;
         if (dx * dx + dy * dy < TREASURE.pickup * TREASURE.pickup) {

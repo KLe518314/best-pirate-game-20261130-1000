@@ -3,6 +3,7 @@
 // cannon fire on top. The crew and cargo panel sits across the top: hull, gold, cannonballs,
 // crew, wave and score. Four screens: title, play, paused, and over (sunk or victorious).
 import { FIELD, FONT, HIT_FLASH, PALETTE, PLAYER, WIN_GOLD } from './config.js';
+import { MINIMAP, STORM } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -321,6 +322,68 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
+  /** Driftwood: a couple of broken spars, riding low in the water with a rope
+   *  still knotted round them and a scrap of sail caught on one end. */
+  function drawDriftwoodPlank(t, y) {
+    const tilt = Math.sin(t.bob) * 0.2;
+    ctx.save();
+    ctx.translate(t.x, y);
+    ctx.rotate(tilt);
+    ctx.fillStyle = PALETTE.driftwoodDark;
+    ctx.fillRect(-14, -3, 28, 7);
+    ctx.fillStyle = PALETTE.driftwood;
+    ctx.fillRect(-14, -5, 28, 6);
+    ctx.strokeStyle = PALETTE.driftwoodDark;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-14, -2);
+    ctx.lineTo(14, -2);
+    ctx.moveTo(-4, -5);
+    ctx.lineTo(-4, 2);
+    ctx.moveTo(5, -5);
+    ctx.lineTo(5, 2);
+    ctx.stroke();
+    ctx.fillStyle = '#d9c27a';
+    ctx.beginPath();
+    ctx.arc(10, -6, 2.5, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** A whirlpool: rings of cold water turning round a dark middle, with spray
+   *  thrown off the rim as it spins. It fades in as it opens and out as it dies. */
+  function drawWhirlpool(w, time) {
+    const age = 1 - w.life / w.maxLife;
+    const fade = age < 0.15 ? age / 0.15 : w.life < 3 ? w.life / 3 : 1;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, fade));
+    ctx.translate(w.x, w.y);
+    for (let ring = 0; ring < 3; ring += 1) {
+      const rr = w.r * (0.35 + ring * 0.3);
+      const start = time * 2.4 * w.spin + w.phase + ring * 1.1;
+      ctx.strokeStyle = ring === 0 ? PALETTE.whirlDeep : PALETTE.whirl;
+      ctx.lineWidth = ring === 0 ? 5 : 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, rr, start, start + Math.PI * 1.5);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#0a2536';
+    ctx.beginPath();
+    ctx.arc(0, 0, w.r * 0.22, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(207, 238, 247, 0.6)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i += 1) {
+      const a = w.phase + (i / 6) * TAU + time * 1.6 * w.spin;
+      const rx = Math.cos(a) * w.r * 0.98;
+      const ry = Math.sin(a) * w.r * 0.98;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 3, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawTreasure(t, time) {
     const bob = Math.sin(t.bob + time * 1.5) * 2;
     const y = t.y + bob;
@@ -368,6 +431,8 @@ export function createRenderer(canvas) {
       ctx.moveTo(t.x - 8, y + 4);
       ctx.lineTo(t.x + 8, y + 4);
       ctx.stroke();
+    } else if (t.kind === 'driftwood') {
+      drawDriftwoodPlank(t, y);
     } else {
       // A rescued sailor, waving from a barrel.
       ctx.fillStyle = '#8a5a2e';
@@ -467,6 +532,15 @@ export function createRenderer(canvas) {
         ctx.arc(pt.x, pt.y, pt.size * (1.8 - a * 0.8), 0, TAU);
         ctx.fill();
         continue;
+      } else if (pt.kind === 'rain') {
+        // Rain: a slanted streak, falling fast with the storm wind behind it.
+        ctx.strokeStyle = PALETTE.rainStreak;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y);
+        ctx.lineTo(pt.x - pt.vx * 0.035, pt.y - pt.vy * 0.035);
+        ctx.stroke();
+        continue;
       } else {
         ctx.fillStyle = `rgba(190, 225, 240, ${a})`;
       }
@@ -474,6 +548,95 @@ export function createRenderer(canvas) {
       ctx.arc(pt.x, pt.y, pt.size * (0.6 + (1 - a) * 0.6), 0, TAU);
       ctx.fill();
     }
+  }
+
+  /** The little chart in the corner: islands to scale, treasure and whirlpools
+   *  as dots, enemies in red, and the player's own ship in white and gold with
+   *  a heading tick, all updating live as the voyage goes on. */
+  function drawMinimap(state, time) {
+    const m = MINIMAP;
+    const sx = m.width / FIELD.width;
+    const sy = m.height / FIELD.height;
+    ctx.save();
+    ctx.fillStyle = PALETTE.chartBox;
+    ctx.strokeStyle = PALETTE.chartEdge;
+    ctx.lineWidth = 1.5;
+    roundRect(m.x, m.y, m.width, m.height, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(210, 235, 245, 0.18)';
+    ctx.lineWidth = 1;
+    for (let gx = m.x + m.width / 4; gx < m.x + m.width; gx += m.width / 4) {
+      ctx.beginPath();
+      ctx.moveTo(gx, m.y);
+      ctx.lineTo(gx, m.y + m.height);
+      ctx.stroke();
+    }
+    for (const isle of state.islands) {
+      ctx.fillStyle = 'rgba(217, 194, 122, 0.85)';
+      ctx.beginPath();
+      ctx.arc(m.x + isle.x * sx, m.y + isle.y * sy, Math.max(3, isle.r * sx), 0, TAU);
+      ctx.fill();
+    }
+    for (const w of state.whirlpools) {
+      ctx.strokeStyle = PALETTE.whirl;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(m.x + w.x * sx, m.y + w.y * sy, 5 + Math.sin(time * 3 + w.phase) * 1.2, 0, TAU);
+      ctx.stroke();
+    }
+    for (const t of state.treasures) {
+      const tx = m.x + t.x * sx;
+      const ty = m.y + t.y * sy;
+      if (t.kind === 'coin') {
+        ctx.fillStyle = PALETTE.gold;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 2.5, 0, TAU);
+        ctx.fill();
+      } else if (t.kind === 'chest') {
+        ctx.fillStyle = PALETTE.bannerGold;
+        ctx.fillRect(tx - 3, ty - 3, 6, 6);
+      } else if (t.kind === 'driftwood') {
+        ctx.fillStyle = PALETTE.driftwood;
+        ctx.fillRect(tx - 3, ty - 1.5, 6, 3);
+      } else {
+        ctx.fillStyle = '#f0c8a0';
+        ctx.beginPath();
+        ctx.arc(tx, ty, 2, 0, TAU);
+        ctx.fill();
+      }
+    }
+    for (const e of state.enemies) {
+      ctx.fillStyle = e.kind === 'ghost' ? PALETTE.ghostSail : '#e5534b';
+      ctx.beginPath();
+      ctx.arc(m.x + e.x * sx, m.y + e.y * sy, 3, 0, TAU);
+      ctx.fill();
+    }
+    const p = state.player;
+    if (p.alive) {
+      const px = m.x + p.x * sx;
+      const py = m.y + p.y * sy;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.gold;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.5, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + Math.cos(p.heading) * 9, py + Math.sin(p.heading) * 9);
+      ctx.stroke();
+    }
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = 'bold 10px ' + FONT;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('CHART', m.x + 7, m.y + 5);
+    ctx.restore();
   }
 
   /** The crew and cargo panel across the top of the screen. */
@@ -579,6 +742,42 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
+  /** The captain's log on the end screens: the five best voyages, best first,
+   *  each with the gold it carried home and the date it was sailed. */
+  function drawHistory(history) {
+    if (!history || history.length === 0) return;
+    const w = 420;
+    const h = 40 + history.length * 26;
+    const x = (FIELD.width - w) / 2;
+    const y = FIELD.height / 2 + 66;
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 26, 40, 0.72)';
+    ctx.strokeStyle = PALETTE.panelEdge;
+    ctx.lineWidth = 1;
+    roundRect(x, y, w, h, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = PALETTE.bannerGold;
+    ctx.font = 'bold 15px ' + FONT;
+    ctx.fillText("CAPTAIN'S LOG — BEST VOYAGES", FIELD.width / 2, y + 20);
+    ctx.font = '14px ' + FONT;
+    history.forEach((entry, i) => {
+      const when = new Date(entry.when);
+      const dated = Number.isNaN(when.getTime())
+        ? ''
+        : when.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      ctx.textAlign = 'left';
+      ctx.fillStyle = i === 0 ? PALETTE.bannerGold : PALETTE.text;
+      ctx.fillText(`${i + 1}.  ${entry.score} pts`, x + 26, y + 46 + i * 26);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = PALETTE.muted;
+      ctx.fillText(`${entry.gold} gold  ·  ${dated}`, x + w - 26, y + 46 + i * 26);
+    });
+    ctx.restore();
+  }
+
   function drawOverlay(title, lines, accent) {
     ctx.fillStyle = 'rgba(6, 18, 30, 0.62)';
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
@@ -610,6 +809,23 @@ export function createRenderer(canvas) {
     ctx.font = '20px ' + FONT;
     ctx.fillText(banner.sub, FIELD.width / 2, 232 + rise);
     ctx.restore();
+  }
+
+  /** A storm overhead: the chart darkens with the squall, and a lightning
+   *  strike whites the whole sea out for a blink. The rain itself is drawn
+   *  with the particles; this is the gloom and the flash over them. */
+  function drawStorm(state) {
+    if (state.stormLeft <= 0 && state.stormFlash <= 0) return;
+    const gloom = state.stormLeft > 0 ? STORM.gloom * state.stormStrength : 0;
+    if (gloom > 0) {
+      ctx.fillStyle = `rgba(8, 16, 30, ${gloom.toFixed(3)})`;
+      ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    }
+    if (state.stormFlash > 0) {
+      const flash = Math.min(1, state.stormFlash / 0.22);
+      ctx.fillStyle = `rgba(240, 246, 255, ${(0.55 * flash).toFixed(3)})`;
+      ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    }
   }
 
   /** The red vignette that closes in when the hull takes a hit. */
@@ -664,7 +880,7 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
-  function draw(state, screen, best, aim, time, muted) {
+  function draw(state, screen, best, aim, time, muted, history = []) {
     resize();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = PALETTE.seaDeep;
@@ -673,6 +889,7 @@ export function createRenderer(canvas) {
     drawSea(time);
     for (const island of state.islands) drawIsland(island, time);
     for (const t of state.treasures) drawTreasure(t, time);
+    for (const w of state.whirlpools) drawWhirlpool(w, time);
     const p = state.player;
     if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) {
       drawAimArc(p, aim, time);
@@ -720,7 +937,9 @@ export function createRenderer(canvas) {
     }
     for (const b of state.balls) drawBall(b);
     drawParticles(state.particles);
+    drawStorm(state);
     drawFlash(state.flash);
+    if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) drawMinimap(state, time);
     drawPanel(state, best);
     if (state.banner) drawBanner(state.banner);
 
@@ -756,6 +975,7 @@ export function createRenderer(canvas) {
         best > 0 ? `Best score: ${best}` : '',
       ], PALETTE.gold);
     }
+    if (screen === SCREEN_OVER || screen === SCREEN_WIN) drawHistory(history);
 
     // A small hint along the bottom while playing.
     if (screen === SCREEN_PLAY) {

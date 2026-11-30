@@ -6,9 +6,11 @@
 // stages that scene instead of running the loop, paints it twice and sets window.__shotReady
 // for a screenshot.
 import { BEST_KEY, STEP } from './config.js';
+import { SCORE_LOG } from './config.js';
 import { createRandom } from './random.js';
 import { createAudio } from './audio.js';
 import { createWorld, EVENT_CHEST, EVENT_COIN, EVENT_COMBO, EVENT_ENEMY_FIRE, EVENT_FIRE, EVENT_GHOST, EVENT_HIT, EVENT_KEG, EVENT_OVER, EVENT_RESCUE, EVENT_SPLASH, EVENT_SUNK, EVENT_WAVE_CLEAR, EVENT_WIN } from './world.js';
+import { EVENT_DRIFTWOOD, EVENT_STORM, EVENT_THUNDER, EVENT_WHIRLPOOL } from './world.js';
 import { ACTION_CONFIRM, ACTION_FIRE, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, SCREEN_WIN } from './render.js';
 import { stageShot } from './shots.js';
@@ -43,6 +45,36 @@ function saveBest(value) {
   }
 }
 
+/** The captain's log: the five best voyages, kept in localStorage as
+ *  { score, gold, when } entries, best first. A torn or foreign entry is
+ *  dropped rather than trusted. */
+function readScores() {
+  try {
+    const raw = window.localStorage.getItem(SCORE_LOG.key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((entry) => entry && Number.isFinite(entry.score))
+      .slice(0, SCORE_LOG.max);
+  } catch {
+    return [];
+  }
+}
+
+function recordScore(score, gold) {
+  const log = readScores();
+  log.push({ score, gold, when: new Date().toISOString() });
+  log.sort((a, b) => b.score - a.score);
+  const kept = log.slice(0, SCORE_LOG.max);
+  try {
+    window.localStorage.setItem(SCORE_LOG.key, JSON.stringify(kept));
+  } catch {
+    // Storage can be off: the log then lasts this visit only.
+  }
+  return kept;
+}
+
 function playEvents(events) {
   if (events & EVENT_FIRE) audio.cannon();
   if (events & EVENT_ENEMY_FIRE) audio.enemyCannon();
@@ -56,6 +88,10 @@ function playEvents(events) {
   if (events & EVENT_GHOST) audio.ghostWail();
   if (events & EVENT_COMBO) audio.comboChime(world.state.multiplier);
   if (events & EVENT_WAVE_CLEAR) audio.waveFanfare();
+  if (events & EVENT_STORM) audio.thunder();
+  if (events & EVENT_THUNDER) audio.thunder();
+  if (events & EVENT_DRIFTWOOD) audio.repair();
+  if (events & EVENT_WHIRLPOOL) audio.splash();
   if (events & EVENT_WIN) audio.victory();
 }
 
@@ -75,6 +111,7 @@ function runGame() {
   const input = createInput(canvas);
   let screen = SCREEN_TITLE;
   let best = readBest();
+  let scores = readScores();
   let accumulator = 0;
   let last = performance.now();
   let muted = false;
@@ -101,6 +138,7 @@ function runGame() {
       best = world.state.score;
       saveBest(best);
     }
+    scores = recordScore(world.state.score, world.state.gold);
     announce(won
       ? `Victory. The Crimson Treasure is yours. Score ${world.state.score}. Best ${best}.`
       : `Game over. Your ship has sunk. Score ${world.state.score}. Best ${best}.`);
@@ -161,7 +199,7 @@ function runGame() {
 
     // The mouse aim is shown only while playing.
     const aim = screen === SCREEN_PLAY ? input.aim() : null;
-    renderer.draw(world.state, screen, best, aim, visualTime, muted);
+    renderer.draw(world.state, screen, best, aim, visualTime, muted, scores);
   }
   requestAnimationFrame(frame);
 }

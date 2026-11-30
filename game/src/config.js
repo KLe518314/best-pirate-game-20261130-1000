@@ -88,6 +88,72 @@ export const COMBO = {
   max: 5,
 };
 
+/** The little chart in the corner: where the ship, the islands, the treasure and
+ *  the trouble are, all at a glance. Drawn live, so it never goes stale. */
+export const MINIMAP = {
+  x: 1096,
+  y: 556,
+  width: 172,
+  height: 148,
+};
+
+/** Storms: the sea turns on the captain on a seeded clock. The first squall
+ *  arrives early in a voyage, then one rolls through every minute or so, darkens
+ *  the chart, hammers rain down and shoves the ship with its wind. */
+export const STORM = {
+  firstDelayMin: 12,
+  firstDelaySpan: 6,
+  gapMin: 42,
+  gapSpan: 22,
+  durationMin: 12,
+  durationSpan: 6,
+  /** How hard the wind shoves the ship while the squall is overhead, px/s. */
+  windPush: 46,
+  /** How dark the squall makes the chart at its worst, 0 to 1. */
+  gloom: 0.42,
+  /** Rain streaks spawned each second while it rains. */
+  rainRate: 48,
+  /** Seconds between lightning strikes inside a storm. */
+  strikeGap: 3.5,
+  strikeSpan: 2.5,
+};
+
+/** Driftwood: broken spars and planks that float by on the current. Sail over one
+ *  and the crew fishes it aboard to patch the hull. */
+export const DRIFTWOOD = {
+  heal: 10,
+  firstDelay: 8,
+  interval: 14,
+  intervalSpan: 6,
+  maxAfloat: 3,
+  pickup: 40,
+};
+
+/** Whirlpools: a swirling hole in the chart that drags a ship toward its middle
+ *  and spins her round. Sail clear of the rim and she lets go; dawdle and the
+ *  spin takes the rudder out of the captain's hands. */
+export const WHIRLPOOL = {
+  firstDelay: 12,
+  firstDelaySpan: 6,
+  gapMin: 30,
+  gapSpan: 20,
+  life: 26,
+  maxActive: 2,
+  radius: 64,
+  /** The distance inside which the pull takes hold, px. */
+  grip: 170,
+  /** Pull at the rim, px/s; it grows stronger toward the middle. */
+  pull: 150,
+  /** How fast the spin turns the ship's heading, radians/s. */
+  spin: 1.4,
+};
+
+/** The captain's log: the five best voyages, kept between visits. */
+export const SCORE_LOG = {
+  key: 'blacksail.scores',
+  max: 5,
+};
+
 export const TREASURE = {
   coinValue: 5,
   chestValue: 25,
@@ -169,6 +235,18 @@ export const PALETTE = {
   /** The red edge of the damage vignette. */
   flashRed: 'rgba(229, 83, 75, 0.55)',
   bannerGold: '#ffd76a',
+  /** Storm gloom, rain streaks and the lightning flash. */
+  stormGloom: 'rgba(8, 16, 30, 0.42)',
+  rainStreak: 'rgba(200, 220, 235, 0.45)',
+  lightning: 'rgba(240, 246, 255, 0.85)',
+  /** The little chart's dark box and pale edge. */
+  chartBox: 'rgba(10, 26, 40, 0.72)',
+  chartEdge: 'rgba(210, 235, 245, 0.4)',
+  /** The whirlpool's cold swirl and the driftwood's wet timber. */
+  whirl: '#7fd4c0',
+  whirlDeep: '#2e7d6e',
+  driftwood: '#9a6b3f',
+  driftwoodDark: '#6e4a26',
 };
 
 export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';

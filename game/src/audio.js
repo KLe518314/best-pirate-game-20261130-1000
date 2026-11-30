@@ -174,5 +174,28 @@ export function createAudio() {
       });
       tone(ctx, when + 0.55, 1568, 1568, 0.4, 0.16, 'triangle');
     },
+    /** Thunder: a tearing crack of noise over a deep rolling rumble, for when
+     *  lightning splits the sky inside a storm. */
+    thunder() {
+      if (muted) return;
+      const ctx = ensure();
+      if (!ctx) return;
+      const when = ctx.currentTime;
+      noise(ctx, when, 0.18, 2400, 0.5);
+      noise(ctx, when + 0.05, 1.1, 220, 0.42);
+      tone(ctx, when, 90, 28, 1.0, 0.4, 'sine');
+      tone(ctx, when + 0.12, 65, 24, 0.9, 0.3, 'triangle');
+    },
+    /** Driftwood fished aboard: two hollow wooden knocks and a bright pluck,
+     *  the sound of the crew patching the hull with a fresh spar. */
+    repair() {
+      if (muted) return;
+      const ctx = ensure();
+      if (!ctx) return;
+      const when = ctx.currentTime;
+      tone(ctx, when, 180, 120, 0.12, 0.25, 'square');
+      tone(ctx, when + 0.11, 150, 100, 0.12, 0.22, 'square');
+      tone(ctx, when + 0.24, 660, 660, 0.16, 0.14, 'triangle');
+    },
   };
 }
