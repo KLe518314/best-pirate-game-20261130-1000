@@ -247,9 +247,82 @@ export const PALETTE = {
   whirlDeep: '#2e7d6e',
   driftwood: '#9a6b3f',
   driftwoodDark: '#6e4a26',
+  /** The flagship's dark-red sails, near-black hull and gold trim. */
+  flagshipSail: '#7a1f1f',
+  flagshipSailShadow: '#4a1212',
+  flagshipHull: '#33201a',
+  flagshipHullDark: '#1c0f08',
+  flagshipTrim: '#c79a2e',
+  /** The red X of a buried chest and its pulsing gold ring. */
+  xmarkRed: '#d43d2a',
+  xmarkGold: '#ffd76a',
 };
 
 export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
 /** Where the best score is kept between visits (this browser only). */
 export const BEST_KEY = 'blacksail.best';
+
+/** The Man-O-War flagship: the boss that sails in on every fifth wave. Triple
+ *  hull, slow and heavy, and she answers with a three-ball broadside; sinking
+ *  her pays a fat bounty in gold and score. */
+export const FLAGSHIP = {
+  /** Hull at wave 5, before the +1 per 3 waves bonus every enemy shares. */
+  hull: 9,
+  /** She is slow: a frigate can outrun her, but she does not need to chase. */
+  speed: 70,
+  /** Her drawn size is larger than a frigate's, and her shot comes from it. */
+  radius: 32,
+  /** Seconds between broadsides; each broadside is three balls at once. */
+  fireInterval: 4.6,
+  /** Balls in one broadside. */
+  volley: 3,
+  /** The spread between the three balls of a broadside, in radians. */
+  volleySpread: 0.14,
+  /** Score for sinking her, before the combo multiplier. */
+  sinkScore: 300,
+  /** Coins spilled from the wreck, on top of the chest she drops. */
+  spillCoins: 8,
+  /** Waves a flagship sails in on: every fifth wave. */
+  everyWave: 5,
+};
+
+/** X marks the spot: a buried chest marked on the chart. Sail onto the mark
+ *  to dig it up, and a fresh mark appears somewhere else on the chart at once. */
+export const XMARK = {
+  /** Gold in the buried chest. */
+  digGold: 40,
+  /** Score for digging one up. */
+  digScore: 40,
+  /** Seconds before the first mark appears on the chart. */
+  firstDelay: 10,
+  /** How close the ship must sail to dig the chest up, px. */
+  pickup: 46,
+  /** How fast the mark drifts on the current, px/s. */
+  drift: 9,
+};
+
+/** Chain shot: two balls joined by a chain, loaded with the C key. It hits
+ *  half as hard as round shot, but it shreds the enemy's rigging and slows
+ *  her sharply for a few seconds. */
+export const CHAINSHOT = {
+  /** Hull damage of one chain-shot hit (round shot does 1). */
+  damage: 0.5,
+  /** Seconds an enemy stays slowed after a chain-shot hit. */
+  slowSeconds: 3,
+  /** The enemy's speed while slowed, as a fraction of her normal speed. */
+  speedFactor: 0.45,
+};
+
+/** The wanted level: sinking navy frigates puts a price on the captain's head.
+ *  More stars mean more frigates on the water, and they shoot faster. */
+export const WANTED = {
+  /** The most stars on the captain's head. */
+  maxStars: 5,
+  /** How much each star shifts the spawn mix toward navy frigates. */
+  navyBiasPerStar: 0.08,
+  /** How much each star shortens a frigate's time between shots. */
+  fireFactorPerStar: 0.07,
+  /** A frigate never shoots faster than this fraction of her base interval. */
+  minFireFactor: 0.6,
+};

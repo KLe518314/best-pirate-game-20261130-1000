@@ -140,6 +140,18 @@ export function createAudio() {
       tone(ctx, when + 0.05, 587, 160, 1.2, 0.12, 'sine');
       tone(ctx, when + 0.5, 310, 120, 0.7, 0.1, 'triangle');
     },
+    /** The flagship's horn: a deep, swelling blast on a low sawtooth, doubled
+     *  an octave down, to announce the Man-O-War before her broadside speaks. */
+    flagshipHorn() {
+      if (muted) return;
+      const ctx = ensure();
+      if (!ctx) return;
+      const when = ctx.currentTime;
+      tone(ctx, when, 98, 92, 1.1, 0.3, 'sawtooth');
+      tone(ctx, when + 0.08, 49, 46, 1.2, 0.28, 'sawtooth');
+      tone(ctx, when + 0.5, 98, 88, 0.9, 0.2, 'sawtooth');
+      noise(ctx, when, 0.5, 300, 0.12);
+    },
     /** A short blip when the voyage is paused or resumed. */
     pauseBlip() {
       if (muted) return;

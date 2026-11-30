@@ -9,6 +9,7 @@
 // and win; lose the hull and the ship goes down.
 import { BALL, COMBO, ENEMY, FIELD, GHOST, HIT_FLASH, ISLAND, PLAYER, STEP, TREASURE, WAVE, WIN_GOLD } from './config.js';
 import { DRIFTWOOD, STORM, WHIRLPOOL } from './config.js';
+import { CHAINSHOT, FLAGSHIP, WANTED, XMARK } from './config.js';
 
 export const EVENT_HIT = 1;
 export const EVENT_SUNK = 2;
@@ -35,6 +36,12 @@ export const EVENT_THUNDER = 32768;
 export const EVENT_DRIFTWOOD = 65536;
 /** A whirlpool opened up on the water. */
 export const EVENT_WHIRLPOOL = 131072;
+/** A Man-O-War flagship has sailed in on the horizon. */
+export const EVENT_FLAGSHIP = 262144;
+/** A buried chest was dug up at the X on the chart. */
+export const EVENT_XMARK = 524288;
+/** A navy frigate went down and the wanted level rose. */
+export const EVENT_WANTED = 1048576;
 
 export const KIND_COIN = 'coin';
 export const KIND_CHEST = 'chest';
@@ -76,6 +83,16 @@ export function createWorld(random) {
     gold: 0,
     sunk: 0,
     ghostsSunk: 0,
+    /** The wanted level: stars earned by sinking navy frigates, 0 to 5. */
+    wanted: 0,
+    /** Round shot or chain shot: what the guns are loaded with. */
+    shotType: 'round',
+    /** The buried chest's mark on the chart, or null while it is hidden. */
+    xmark: null,
+    /** Seconds until the next X mark appears, while none is on the chart. */
+    xmarkTimer: 0,
+    /** True while this wave still owes its flagship (every fifth wave). */
+    flagshipDue: false,
     /** Consecutive sinkings since the last hit, and the prize multiplier they earn. */
     combo: 0,
     multiplier: 1,
@@ -151,6 +168,7 @@ export function createWorld(random) {
   function startWave(n) {
     state.wave = n;
     state.toSpawn = Math.min(2 + n, WAVE.maxEnemies);
+    state.flagshipDue = n % FLAGSHIP.everyWave === 0;
     state.spawnTimer = 1.2;
     state.waveBreak = 0;
   }
@@ -164,6 +182,11 @@ export function createWorld(random) {
     state.gold = 0;
     state.sunk = 0;
     state.ghostsSunk = 0;
+    state.wanted = 0;
+    state.shotType = 'round';
+    state.xmark = null;
+    state.xmarkTimer = XMARK.firstDelay;
+    state.flagshipDue = false;
     state.combo = 0;
     state.multiplier = 1;
     state.flash = 0;
@@ -215,6 +238,58 @@ export function createWorld(random) {
     });
   }
 
+  /** Swap the guns between round shot and chain shot; returns the new load. */
+  function toggleShot() {
+    state.shotType = state.shotType === 'chain' ? 'round' : 'chain';
+    return state.shotType;
+  }
+
+  /** Put a new X on the chart: open water, clear of the islands, drifting
+   *  slowly on the current until the captain sails onto it. */
+  function spawnXMark() {
+    let x = 90 + random() * (FIELD.width - 180);
+    let y = 100 + random() * (FIELD.height - 200);
+    for (let tries = 0; tries < 10; tries += 1) {
+      let clear = true;
+      for (const isle of state.islands) {
+        if (Math.hypot(x - isle.x, y - isle.y) < isle.r + 70) { clear = false; break; }
+      }
+      if (clear) break;
+      x = 90 + random() * (FIELD.width - 180);
+      y = 100 + random() * (FIELD.height - 200);
+    }
+    const driftAngle = random() * TAU;
+    state.xmark = {
+      x,
+      y,
+      vx: Math.cos(driftAngle) * XMARK.drift,
+      vy: Math.sin(driftAngle) * XMARK.drift,
+      phase: random() * TAU,
+    };
+  }
+
+  /** The captain's boots hit the mark: the chest comes up, the gold is counted
+   *  flat (the combo already pays on coins and chests), and a fresh mark
+   *  appears somewhere else on the chart at once. */
+  function digXMark() {
+    const mark = state.xmark;
+    state.xmark = null;
+    const p = state.player;
+    p.gold += XMARK.digGold;
+    state.gold += XMARK.digGold;
+    state.score += XMARK.digScore;
+    burst(mark.x, mark.y, 'spark', 20, 130);
+    burst(mark.x, mark.y, 'splash', 8, 80);
+    state.banner = {
+      text: 'BURIED CHEST!',
+      sub: `+${XMARK.digGold} gold dug up at the X`,
+      timer: WAVE.bannerSeconds,
+      max: WAVE.bannerSeconds,
+    };
+    spawnXMark();
+    return EVENT_XMARK;
+  }
+
   function spawnEnemy() {
     // Enemies arrive from the horizon: a random edge, just outside the field.
     const edge = Math.floor(random() * 4);
@@ -225,6 +300,35 @@ export function createWorld(random) {
     else if (edge === 2) { x = random() * FIELD.width; y = -40; }
     else { x = random() * FIELD.width; y = FIELD.height + 40; }
     const bonus = Math.floor((state.wave - 1) / 3);
+    // Every fifth wave the first arrival is the boss: a Man-O-War flagship with
+    // triple hull, slow and heavy, answering with three-ball broadsides.
+    if (state.flagshipDue) {
+      state.flagshipDue = false;
+      state.enemies.push({
+        kind: 'flagship',
+        x,
+        y,
+        heading: angleTo(x, y, state.player.x, state.player.y),
+        speed: FLAGSHIP.speed,
+        hull: FLAGSHIP.hull + bonus,
+        maxHull: FLAGSHIP.hull + bonus,
+        radius: FLAGSHIP.radius,
+        fireTimer: 2.5 + random() * 1.5,
+        weavePhase: random() * TAU,
+        tackTimer: 0,
+        tackSide: 1,
+        slowTimer: 0,
+        active: true,
+      });
+      state.banner = {
+        text: 'MAN-O-WAR FLAGSHIP',
+        sub: 'Sink her for a fat bounty — mind the broadside',
+        timer: WAVE.bannerSeconds + 0.8,
+        max: WAVE.bannerSeconds + 0.8,
+      };
+      burst(x, y, 'smoke', 16, 90);
+      return EVENT_FLAGSHIP;
+    }
     // From wave 2 on, some arrivals are Ghost Ships: pale, fast, and worth double.
     if (state.wave >= GHOST.minWave && random() < GHOST.spawnChance) {
       state.enemies.push({
@@ -240,12 +344,16 @@ export function createWorld(random) {
         weavePhase: random() * TAU,
         tackTimer: 0,
         tackSide: 1,
+        slowTimer: 0,
         active: true,
       });
       burst(x, y, 'mist', 14, 60);
       return EVENT_GHOST;
     }
-    const rival = random() < 0.45;
+    // The wanted level tilts the spawn mix toward navy frigates: the more stars
+    // on the captain's head, the more of the King's ships come looking for him.
+    const navyBias = WANTED.navyBiasPerStar * state.wanted;
+    const rival = random() < Math.max(0.05, 0.45 - navyBias);
     state.enemies.push({
       kind: rival ? 'rival' : 'navy',
       x,
@@ -260,6 +368,7 @@ export function createWorld(random) {
       // of their course, which is what makes an interception look like sailing.
       tackTimer: 1 + random() * 2,
       tackSide: random() < 0.5 ? -1 : 1,
+      slowTimer: 0,
       active: true,
     });
     return 0;
@@ -299,13 +408,19 @@ export function createWorld(random) {
     }
   }
 
-  function fireBall(fromX, fromY, angle, from) {
+  function fireBall(fromX, fromY, angle, from, kind = 'round') {
+    // A ball fired while its ship is still sailing in from the horizon must not
+    // be born outside the chart and die before it flies: the muzzle is clamped
+    // to the water the game actually plays on.
+    const mx = clamp(fromX + Math.cos(angle) * (PLAYER.radius + 6), -20, FIELD.width + 20);
+    const my = clamp(fromY + Math.sin(angle) * (PLAYER.radius + 6), -20, FIELD.height + 20);
     state.balls.push({
-      x: fromX + Math.cos(angle) * (PLAYER.radius + 6),
-      y: fromY + Math.sin(angle) * (PLAYER.radius + 6),
+      x: mx,
+      y: my,
       vx: Math.cos(angle) * BALL.speed,
       vy: Math.sin(angle) * BALL.speed,
       from,
+      kind,
       life: BALL.life,
       active: true,
     });
@@ -317,7 +432,7 @@ export function createWorld(random) {
     const angle = aim
       ? angleTo(p.x, p.y, aim.x, aim.y)
       : p.heading;
-    fireBall(p.x, p.y, angle, 'player');
+    fireBall(p.x, p.y, angle, 'player', state.shotType);
     puff(p.x + Math.cos(angle) * (PLAYER.radius + 4), p.y + Math.sin(angle) * (PLAYER.radius + 4), angle);
     p.balls -= 1;
     // A fuller crew works the guns faster.
@@ -352,12 +467,13 @@ export function createWorld(random) {
     enemy.active = false;
     state.sunk += 1;
     const ghost = enemy.kind === 'ghost';
+    const flagship = enemy.kind === 'flagship';
     if (ghost) state.ghostsSunk += 1;
     // The prize is paid at the current multiplier, then the streak grows: sink ships
     // without taking a hit and the next one pays more. The gold itself comes from
     // the wreck's spilled coins and from treasure, both paid at the multiplier.
     const mult = state.multiplier;
-    const baseScore = ghost ? GHOST.sinkScore : ENEMY.sinkScore;
+    const baseScore = flagship ? FLAGSHIP.sinkScore : ghost ? GHOST.sinkScore : ENEMY.sinkScore;
     state.score += baseScore * mult;
     state.combo += 1;
     let raised = 0;
@@ -366,13 +482,19 @@ export function createWorld(random) {
       state.multiplier = next;
       raised = EVENT_COMBO;
     }
+    // Sinking a navy frigate puts another star on the captain's head, up to
+    // five: the navy sends more ships after him, and they shoot faster.
+    if (enemy.kind === 'navy' && state.wanted < WANTED.maxStars) {
+      state.wanted += 1;
+      raised |= EVENT_WANTED;
+    }
     burst(enemy.x, enemy.y, 'fire', 22, 150);
     burst(enemy.x, enemy.y, 'smoke', 16, 100);
     burst(enemy.x, enemy.y, 'splash', 12, 120);
     if (ghost) burst(enemy.x, enemy.y, 'mist', 18, 90);
     // The wreck spills its gold: coins scatter on the water. A ghost's wreck
     // spills double — twice the coins of a living ship.
-    const coins = ghost ? GHOST.spillCoins : 2 + Math.floor(random() * 2);
+    const coins = flagship ? FLAGSHIP.spillCoins : ghost ? GHOST.spillCoins : 2 + Math.floor(random() * 2);
     for (let i = 0; i < coins; i += 1) {
       state.treasures.push({
         kind: KIND_COIN,
@@ -383,6 +505,8 @@ export function createWorld(random) {
       });
     }
     if (random() < 0.35) spawnTreasure(KIND_KEG);
+    // A flagship's wreck gives up a whole chest on top of the spilled coins.
+    if (flagship) spawnTreasure(KIND_CHEST);
     return EVENT_SUNK | raised;
   }
 
@@ -650,6 +774,11 @@ export function createWorld(random) {
         }
         want += 0.35 * e.tackSide;
         cruise = Math.min(e.speed, ENEMY.speed + state.wave * ENEMY.speedPerWave);
+      } else if (e.kind === 'flagship') {
+        // The flagship holds a slow, straight course at the player and trusts
+        // her broadside to do the talking: no tacking, no weaving, no running.
+        want = angleTo(e.x, e.y, p.x, p.y);
+        cruise = e.speed;
       } else if (e.kind === 'ghost') {
         // The Ghost Ship drifts through the fog on a weaving course, never quite
         // holding still, and it sails straight through islands: there is nothing
@@ -660,6 +789,12 @@ export function createWorld(random) {
       } else {
         want = angleTo(e.x, e.y, p.x, p.y);
         cruise = Math.min(e.speed, ENEMY.speed + state.wave * ENEMY.speedPerWave);
+      }
+      // Chain shot shreds the rigging: a slowed ship crawls until her crew
+      // clears the wreckage, whatever course she was holding.
+      if (e.slowTimer > 0) {
+        e.slowTimer -= dt;
+        cruise *= CHAINSHOT.speedFactor;
       }
       const d = angleDelta(e.heading, want);
       const maxTurn = 1.5 * dt;
@@ -674,7 +809,7 @@ export function createWorld(random) {
           const dx = e.x - island.x;
           const dy = e.y - island.y;
           const dist = Math.hypot(dx, dy);
-          const min = island.r + ENEMY.radius - 4;
+          const min = island.r + (e.radius || ENEMY.radius) - 4;
           if (dist < min && dist > 0.01) {
             e.x = island.x + (dx / dist) * min;
             e.y = island.y + (dy / dist) * min;
@@ -687,7 +822,7 @@ export function createWorld(random) {
         const dx = e.x - p.x;
         const dy = e.y - p.y;
         const dist = Math.hypot(dx, dy);
-        if (dist < ENEMY.radius + PLAYER.radius - 4) {
+        if (dist < (e.radius || ENEMY.radius) + PLAYER.radius - 4) {
           e.hull -= 1;
           events |= damagePlayer(10);
           burst(e.x, e.y, 'splash', 8, 90);
@@ -701,9 +836,27 @@ export function createWorld(random) {
       if (!fleeing && p.alive && e.fireTimer <= 0 && range < ENEMY.fireRange && Math.abs(angleDelta(e.heading, want)) < 0.5) {
         const spread = (random() - 0.5) * 0.3;
         const shotAngle = want + spread;
-        fireBall(e.x, e.y, shotAngle, 'enemy');
-        puff(e.x + Math.cos(shotAngle) * (ENEMY.radius + 4), e.y + Math.sin(shotAngle) * (ENEMY.radius + 4), shotAngle);
-        e.fireTimer = ENEMY.fireInterval * (0.8 + random() * 0.5);
+        if (e.kind === 'flagship') {
+          // A flagship's broadside: three balls fanned across the player's course.
+          for (let v = 0; v < FLAGSHIP.volley; v += 1) {
+            const off = (v - 1) * FLAGSHIP.volleySpread;
+            fireBall(e.x, e.y, shotAngle + off, 'enemy');
+            puff(e.x + Math.cos(shotAngle + off) * (FLAGSHIP.radius + 4), e.y + Math.sin(shotAngle + off) * (FLAGSHIP.radius + 4), shotAngle + off);
+          }
+        } else {
+          fireBall(e.x, e.y, shotAngle, 'enemy');
+          puff(e.x + Math.cos(shotAngle) * (ENEMY.radius + 4), e.y + Math.sin(shotAngle) * (ENEMY.radius + 4), shotAngle);
+        }
+        // A flagship takes her time between broadsides; a wanted captain finds
+        // the frigates shooting back faster with every star on his head.
+        if (e.kind === 'flagship') {
+          e.fireTimer = FLAGSHIP.fireInterval * (0.8 + random() * 0.5);
+        } else {
+          const wantedFactor = e.kind === 'navy'
+            ? Math.max(WANTED.minFireFactor, 1 - WANTED.fireFactorPerStar * state.wanted)
+            : 1;
+          e.fireTimer = ENEMY.fireInterval * (0.8 + random() * 0.5) * wantedFactor;
+        }
         events |= EVENT_ENEMY_FIRE;
       }
     }
@@ -763,9 +916,17 @@ export function createWorld(random) {
           if (!e.active) continue;
           const dx = b.x - e.x;
           const dy = b.y - e.y;
-          if (dx * dx + dy * dy < (ENEMY.radius + BALL.radius) * (ENEMY.radius + BALL.radius)) {
+          if (dx * dx + dy * dy < ((e.radius || ENEMY.radius) + BALL.radius) * ((e.radius || ENEMY.radius) + BALL.radius)) {
             b.active = false;
-            e.hull -= BALL.damage;
+            // Chain shot hits half as hard but shreds the rigging: the enemy
+            // crawls for a few seconds while her crew clears the wreckage.
+            if (b.kind === 'chain') {
+              e.hull -= CHAINSHOT.damage;
+              e.slowTimer = CHAINSHOT.slowSeconds;
+              burst(b.x, b.y, 'spark', 6, 70);
+            } else {
+              e.hull -= BALL.damage;
+            }
             burst(b.x, b.y, 'fire', 8, 90);
             if (e.hull <= 0) events |= sinkEnemy(e);
             break;
@@ -827,6 +988,26 @@ export function createWorld(random) {
     if (state.sailorTimer <= 0) {
       spawnTreasure(KIND_SAILOR);
       state.sailorTimer = TREASURE.sailorInterval;
+    }
+    // --- the X on the chart: a buried chest, drifting on the current ---
+    if (!state.xmark) {
+      state.xmarkTimer -= dt;
+      if (state.xmarkTimer <= 0) spawnXMark();
+    } else {
+      const mark = state.xmark;
+      mark.x += mark.vx * dt;
+      mark.y += mark.vy * dt;
+      if (mark.x < 40 || mark.x > FIELD.width - 40) mark.vx = -mark.vx;
+      if (mark.y < 50 || mark.y > FIELD.height - 50) mark.vy = -mark.vy;
+      mark.x = clamp(mark.x, 40, FIELD.width - 40);
+      mark.y = clamp(mark.y, 50, FIELD.height - 50);
+      if (p.alive) {
+        const dx = mark.x - p.x;
+        const dy = mark.y - p.y;
+        if (dx * dx + dy * dy < XMARK.pickup * XMARK.pickup) {
+          events |= digXMark();
+        }
+      }
     }
     if (p.alive) {
       for (const t of state.treasures) {
@@ -907,5 +1088,5 @@ export function createWorld(random) {
 
   reset();
 
-  return { state, reset, step, startWave };
+  return { state, reset, step, startWave, toggleShot };
 }

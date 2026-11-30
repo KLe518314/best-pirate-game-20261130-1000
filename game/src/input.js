@@ -7,6 +7,8 @@ export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
 export const ACTION_FIRE = 4;
 export const ACTION_MUTE = 8;
+/** Swap the guns between round shot and chain shot. */
+export const ACTION_CHAIN = 16;
 
 const UP = new Set(['ArrowUp', 'KeyW']);
 const DOWN = new Set(['ArrowDown', 'KeyS']);
@@ -17,6 +19,8 @@ const FIRE = new Set(['Space']);
 // P and Esc pause; the Pause/Break key does the same on keyboards that have one.
 const PAUSE = new Set(['KeyP', 'Escape', 'Pause']);
 const MUTE = new Set(['KeyM']);
+// C swaps the load between round shot and chain shot.
+const CHAIN = new Set(['KeyC']);
 
 export function createInput(target) {
   let up = false;
@@ -49,6 +53,8 @@ export function createInput(target) {
       if (!event.repeat) actions |= ACTION_PAUSE;
     } else if (MUTE.has(event.code)) {
       if (!event.repeat) actions |= ACTION_MUTE;
+    } else if (CHAIN.has(event.code)) {
+      if (!event.repeat) actions |= ACTION_CHAIN;
     } else return;
     event.preventDefault();
   });

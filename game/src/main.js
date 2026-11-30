@@ -11,7 +11,9 @@ import { createRandom } from './random.js';
 import { createAudio } from './audio.js';
 import { createWorld, EVENT_CHEST, EVENT_COIN, EVENT_COMBO, EVENT_ENEMY_FIRE, EVENT_FIRE, EVENT_GHOST, EVENT_HIT, EVENT_KEG, EVENT_OVER, EVENT_RESCUE, EVENT_SPLASH, EVENT_SUNK, EVENT_WAVE_CLEAR, EVENT_WIN } from './world.js';
 import { EVENT_DRIFTWOOD, EVENT_STORM, EVENT_THUNDER, EVENT_WHIRLPOOL } from './world.js';
+import { EVENT_FLAGSHIP, EVENT_WANTED, EVENT_XMARK } from './world.js';
 import { ACTION_CONFIRM, ACTION_FIRE, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
+import { ACTION_CHAIN } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, SCREEN_WIN } from './render.js';
 import { stageShot } from './shots.js';
 
@@ -86,6 +88,8 @@ function playEvents(events) {
   if (events & EVENT_KEG) audio.coin();
   if (events & EVENT_RESCUE) audio.chest();
   if (events & EVENT_GHOST) audio.ghostWail();
+  if (events & EVENT_FLAGSHIP) audio.flagshipHorn();
+  if (events & EVENT_XMARK) audio.chest();
   if (events & EVENT_COMBO) audio.comboChime(world.state.multiplier);
   if (events & EVENT_WAVE_CLEAR) audio.waveFanfare();
   if (events & EVENT_STORM) audio.thunder();
@@ -153,6 +157,12 @@ function runGame() {
     if (actions & ACTION_MUTE) {
       muted = audio.toggleMute();
     }
+    if (actions & ACTION_CHAIN && screen === SCREEN_PLAY) {
+      const load = world.toggleShot();
+      announce(load === 'chain'
+        ? 'Chain shot loaded: half damage, but it shreds the rigging and slows the enemy.'
+        : 'Round shot loaded.');
+    }
     if (actions & ACTION_PAUSE && (screen === SCREEN_PLAY || screen === SCREEN_PAUSED)) {
       screen = screen === SCREEN_PLAY ? SCREEN_PAUSED : SCREEN_PLAY;
       audio.pauseBlip();
@@ -185,6 +195,9 @@ function runGame() {
         playEvents(events);
         if (events & EVENT_COMBO) {
           announce(`Combo x${world.state.multiplier}. Sinking ships without a hit pays ${world.state.multiplier} times.`);
+        }
+        if (events & EVENT_WANTED) {
+          announce(`Wanted level ${world.state.wanted} of 5. The navy is sending more frigates, and they shoot faster.`);
         }
         if (events & EVENT_OVER) {
           endGame(false);

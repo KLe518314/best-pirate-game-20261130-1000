@@ -4,6 +4,7 @@
 // crew, wave and score. Four screens: title, play, paused, and over (sunk or victorious).
 import { FIELD, FONT, HIT_FLASH, PALETTE, PLAYER, WIN_GOLD } from './config.js';
 import { MINIMAP, STORM } from './config.js';
+import { WANTED } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -253,6 +254,9 @@ export function createRenderer(canvas) {
     }
     ctx.translate(x, y + bob * 0.4);
     ctx.rotate(heading);
+    // A flagship sails larger than a frigate: her hull, sails and flag are all
+    // drawn at one-and-a-third scale so she looms over the fight.
+    if (opts.scale && opts.scale !== 1) ctx.scale(opts.scale, opts.scale);
     // Wake: foam trailing behind the stern.
     ctx.fillStyle = 'rgba(207, 238, 247, 0.35)';
     ctx.beginPath();
@@ -384,6 +388,38 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
+  /** The X on the chart: a big red cross over a pulsing gold ring, with a
+   *  glint where the chest lies buried — sail onto it to dig the chest up. */
+  function drawXMark(mark, time) {
+    const pulse = 1 + Math.sin(time * 3 + mark.phase) * 0.15;
+    ctx.save();
+    ctx.translate(mark.x, mark.y);
+    ctx.strokeStyle = PALETTE.xmarkGold;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 30 * pulse, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 215, 106, 0.35)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 38 * pulse, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = PALETTE.xmarkRed;
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-14, -14);
+    ctx.lineTo(14, 14);
+    ctx.moveTo(14, -14);
+    ctx.lineTo(-14, 14);
+    ctx.stroke();
+    const glint = 0.5 + Math.sin(time * 5 + mark.phase) * 0.5;
+    ctx.fillStyle = `rgba(255, 243, 196, ${0.35 + glint * 0.5})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 4, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
   function drawTreasure(t, time) {
     const bob = Math.sin(t.bob + time * 1.5) * 2;
     const y = t.y + bob;
@@ -453,7 +489,7 @@ export function createRenderer(canvas) {
   }
 
   /** The dotted cannon arc from the ship toward the aim point, drawn on the water. */
-  function drawAimArc(player, aim, time) {
+  function drawAimArc(player, aim, time, shotType = 'round') {
     if (!aim) return;
     const dx = aim.x - player.x;
     const dy = aim.y - player.y;
@@ -471,7 +507,9 @@ export function createRenderer(canvas) {
     const bow = range * 0.12;
     const cx = mx + (px / plen) * bow;
     const cy = my + (py / plen) * bow;
-    ctx.strokeStyle = PALETTE.arc;
+    // Chain shot flies on a paler arc than round shot, so the load shows in
+    // the aim as well as in the panel.
+    ctx.strokeStyle = shotType === 'chain' ? '#bcd6e2' : PALETTE.arc;
     ctx.lineWidth = 3;
     ctx.setLineDash([1, 12]);
     ctx.lineCap = 'round';
@@ -490,6 +528,25 @@ export function createRenderer(canvas) {
   }
 
   function drawBall(b) {
+    if (b.kind === 'chain') {
+      // Chain shot: two small balls joined by a short length of chain, spinning
+      // end over end as they fly.
+      const angle = Math.atan2(b.vy, b.vx);
+      const px = Math.cos(angle + Math.PI / 2) * 6;
+      const py = Math.sin(angle + Math.PI / 2) * 6;
+      ctx.strokeStyle = '#8a8f96';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(b.x - px, b.y - py);
+      ctx.lineTo(b.x + px, b.y + py);
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.ball;
+      ctx.beginPath();
+      ctx.arc(b.x - px, b.y - py, 3.5, 0, TAU);
+      ctx.arc(b.x + px, b.y + py, 3.5, 0, TAU);
+      ctx.fill();
+      return;
+    }
     ctx.fillStyle = PALETTE.ball;
     ctx.beginPath();
     ctx.arc(b.x, b.y, BALL_RADIUS, 0, TAU);
@@ -606,10 +663,24 @@ export function createRenderer(canvas) {
         ctx.fill();
       }
     }
-    for (const e of state.enemies) {
-      ctx.fillStyle = e.kind === 'ghost' ? PALETTE.ghostSail : '#e5534b';
+    // The buried chest's mark: a gold X on the little chart, so the captain can
+    // steer for it without hunting across the whole sea.
+    if (state.xmark) {
+      const mx = m.x + state.xmark.x * sx;
+      const my = m.y + state.xmark.y * sy;
+      ctx.strokeStyle = PALETTE.xmarkGold;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(m.x + e.x * sx, m.y + e.y * sy, 3, 0, TAU);
+      ctx.moveTo(mx - 4, my - 4);
+      ctx.lineTo(mx + 4, my + 4);
+      ctx.moveTo(mx + 4, my - 4);
+      ctx.lineTo(mx - 4, my + 4);
+      ctx.stroke();
+    }
+    for (const e of state.enemies) {
+      ctx.fillStyle = e.kind === 'ghost' ? PALETTE.ghostSail : e.kind === 'flagship' ? PALETTE.flagshipSail : '#e5534b';
+      ctx.beginPath();
+      ctx.arc(m.x + e.x * sx, m.y + e.y * sy, e.kind === 'flagship' ? 4.5 : 3, 0, TAU);
       ctx.fill();
     }
     const p = state.player;
@@ -691,7 +762,13 @@ export function createRenderer(canvas) {
     ctx.fill();
     ctx.fillStyle = PALETTE.text;
     ctx.fillText(`${p.balls}`, x + 22, 31);
-    x += 62;
+    // The load in the guns: ROUND shot, or CHAIN shot when the C key has
+    // swapped it — half the punch, but it shreds the enemy's rigging.
+    ctx.font = 'bold 11px ' + FONT;
+    ctx.fillStyle = state.shotType === 'chain' ? PALETTE.bannerGold : PALETTE.muted;
+    ctx.fillText(state.shotType === 'chain' ? 'CHAIN' : 'ROUND', x + 48, 31);
+    ctx.font = 'bold 15px ' + FONT;
+    x += 96;
     // Crew.
     ctx.fillStyle = '#f0c8a0';
     ctx.beginPath();
@@ -717,6 +794,17 @@ export function createRenderer(canvas) {
     ctx.font = 'bold 15px ' + FONT;
     ctx.fillText(`${state.score}`, x + 52, 31);
     x += 52 + String(state.score).length * 10 + 24;
+    // The wanted level: gold stars for every navy frigate sunk, up to five.
+    // More stars mean more frigates on the water, and they shoot faster.
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = 'bold 12px ' + FONT;
+    ctx.fillText('WANTED', x, 33);
+    ctx.font = 'bold 15px ' + FONT;
+    for (let i = 0; i < WANTED.maxStars; i += 1) {
+      ctx.fillStyle = i < state.wanted ? PALETTE.bannerGold : 'rgba(238, 246, 250, 0.25)';
+      ctx.fillText('★', x + 58 + i * 17, 31);
+    }
+    x += 58 + WANTED.maxStars * 17 + 14;
     // The combo multiplier: a gold badge that only shows while a streak is alive.
     // Sinking ships without taking a hit raises it; a hit drops it back to x1.
     if (state.multiplier > 1) {
@@ -849,6 +937,7 @@ export function createRenderer(canvas) {
       ['← →  /  A D', 'Turn the rudder to port and starboard'],
       ['Mouse', 'Aim the cannons — the dotted arc shows the shot'],
       ['Space / Click', 'Fire a broadside'],
+      ['C', 'Swap round shot and chain shot — chain slows the enemy'],
       ['P / Esc', 'Pause the voyage'],
       ['M', 'Mute the sea shanty of cannon fire'],
     ];
@@ -889,33 +978,39 @@ export function createRenderer(canvas) {
     drawSea(time);
     for (const island of state.islands) drawIsland(island, time);
     for (const t of state.treasures) drawTreasure(t, time);
+    if (state.xmark) drawXMark(state.xmark, time);
     for (const w of state.whirlpools) drawWhirlpool(w, time);
     const p = state.player;
     if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) {
-      drawAimArc(p, aim, time);
+      drawAimArc(p, aim, time, state.shotType);
     }
     for (const e of state.enemies) {
       const navy = e.kind === 'navy';
       const ghost = e.kind === 'ghost';
+      const flagship = e.kind === 'flagship';
       drawShip(e.x, e.y, e.heading, {
         time,
         phase: e.x * 0.01,
         speed: 60,
+        scale: flagship ? 1.35 : 1,
         ghost,
-        hullColor: ghost ? PALETTE.ghostHull : navy ? '#7a6a4f' : '#5d4030',
-        hullDark: ghost ? PALETTE.ghostHullDark : navy ? '#4e4433' : '#3a2818',
-        deckColor: ghost ? '#a9c4a4' : navy ? '#b09a6a' : '#8a6a42',
-        sailColor: ghost ? PALETTE.ghostSail : navy ? PALETTE.navySail : PALETTE.rivalSail,
-        sailShadow: ghost ? PALETTE.ghostSailShadow : navy ? '#c8ccd2' : '#22262e',
-        flagColor: ghost ? PALETTE.ghostSail : navy ? PALETTE.flagRed : PALETTE.flag,
+        hullColor: flagship ? PALETTE.flagshipHull : ghost ? PALETTE.ghostHull : navy ? '#7a6a4f' : '#5d4030',
+        hullDark: flagship ? PALETTE.flagshipHullDark : ghost ? PALETTE.ghostHullDark : navy ? '#4e4433' : '#3a2818',
+        deckColor: flagship ? '#7a5a38' : ghost ? '#a9c4a4' : navy ? '#b09a6a' : '#8a6a42',
+        sailColor: flagship ? PALETTE.flagshipSail : ghost ? PALETTE.ghostSail : navy ? PALETTE.navySail : PALETTE.rivalSail,
+        sailShadow: flagship ? PALETTE.flagshipSailShadow : ghost ? PALETTE.ghostSailShadow : navy ? '#c8ccd2' : '#22262e',
+        flagColor: flagship ? PALETTE.flagshipTrim : ghost ? PALETTE.ghostSail : navy ? PALETTE.flagRed : PALETTE.flag,
         skull: !navy,
       });
       // Enemy hull pips.
       ctx.fillStyle = 'rgba(10, 26, 40, 0.7)';
-      roundRect(e.x - 20, e.y - 40, 40, 6, 3);
+      // A flagship's hull bar is wider and rides higher, clear of her big sails.
+      const pipW = flagship ? 68 : 40;
+      const pipY = flagship ? e.y - 52 : e.y - 40;
+      roundRect(e.x - pipW / 2, pipY, pipW, 6, 3);
       ctx.fill();
       ctx.fillStyle = e.hull > 1 ? PALETTE.hurt : PALETTE.gold;
-      roundRect(e.x - 20, e.y - 40, 40 * (e.hull / e.maxHull), 6, 3);
+      roundRect(e.x - pipW / 2, pipY, pipW * (e.hull / e.maxHull), 6, 3);
       ctx.fill();
     }
     if (p.alive) {
@@ -983,7 +1078,7 @@ export function createRenderer(canvas) {
       ctx.font = '12px ' + FONT;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText('Arrows / WASD steer  ·  mouse aims  ·  Space fires  ·  P pauses  ·  M mutes', 16, FIELD.height - 14);
+      ctx.fillText('Arrows / WASD steer  ·  mouse aims  ·  Space fires  ·  C chain shot  ·  P pauses  ·  M mutes', 16, FIELD.height - 14);
     }
   }
 
